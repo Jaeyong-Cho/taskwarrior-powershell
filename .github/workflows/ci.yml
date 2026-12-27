@@ -46,7 +46,8 @@ jobs:
       - run: |
           Copy-Item tests/fixtures/taskchampion.sqlite3 .
           prototype/storage.ps1 -Db "$pwd/taskchampion.sqlite3" -Title 'added in ${{ matrix.shell }}'
-          prototype/startup.ps1 -Db "$pwd/taskchampion.sqlite3"
+      # In a process of its own, since both scripts define the same type.
+      - run: prototype/startup.ps1 -Db "$pwd/taskchampion.sqlite3"
       - uses: actions/upload-artifact@v7
         with:
           name: database-${{ matrix.shell }}

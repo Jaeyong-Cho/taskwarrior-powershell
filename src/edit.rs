@@ -1,4 +1,4 @@
-//! `add`, and the commands that change the Tasks they are given.
+//! `add`, and the commands that change the Tasks that their filter selects.
 
 use std::collections::HashSet;
 use std::io::{self, BufRead, IsTerminal, Write};
@@ -11,8 +11,9 @@ use crate::Outcome;
 use crate::cli::Action;
 use crate::config::Config;
 use crate::error::{Result, fail};
+use crate::filter::Filter;
 use crate::modification::{Change, Dependency, Modification, Target};
-use crate::store::{self, Map, Tasks, is_open};
+use crate::store::{self, Map, Tasks, dependencies, is_open};
 
 pub async fn add(
     config: &Config,
@@ -43,29 +44,31 @@ pub async fn add(
 
 pub async fn edit(
     config: &Config,
-    targets: &[Target],
+    filter: &Filter,
     action: &Action,
     modification: &Modification,
     out: &mut dyn Write,
 ) -> Result<Outcome> {
     let mut database = store::open(config, AccessMode::ReadWrite).await?;
     let mut tasks = Tasks::read(&mut database).await?;
-    let mut uuids = tasks.resolve(targets);
+    let mut uuids = filter.select(&tasks);
     if uuids.is_empty() {
         eprintln!("No tasks specified.");
         return Ok(Outcome::Left);
     }
+    uuids.sort_by_key(|&uuid| (tasks.id(uuid).unwrap_or(usize::MAX), uuid));
     let affected = config.verbose("affected");
     if uuids.len() > 1 && affected {
         writeln!(out, "This command will alter {} tasks.", uuids.len())?;
     }
 
     let mut outcome = Outcome::Done;
-    if let Action::Delete = action
-        && config.confirmation()
-    {
+    // As the official program: `delete` asks unless `rc.confirmation` is off, and every command
+    // asks about `rc.bulk` Tasks or more.
+    let many = config.bulk() != 0 && uuids.len() > 1 && uuids.len() >= config.bulk();
+    if many || matches!(action, Action::Delete) && config.confirmation() {
         let asked = uuids.len();
-        uuids = confirm_delete(&tasks, uuids, affected, out)?;
+        uuids = confirm_each(&tasks, uuids, action, modification, affected, out)?;
         if uuids.len() < asked {
             outcome = Outcome::Left;
         }
@@ -294,11 +297,6 @@ fn depend(tasks: &Tasks, uuid: Uuid, task: &mut Map, item: &Dependency) -> Resul
     Ok(())
 }
 
-fn dependencies(task: &Map) -> impl Iterator<Item = Uuid> {
-    task.keys()
-        .filter_map(|key| Uuid::parse_str(key.strip_prefix("dep_")?).ok())
-}
-
 /// Whether the dependencies of `task` lead back to `uuid`.
 fn is_circular(tasks: &Tasks, uuid: Uuid, task: &Map) -> bool {
     let mut seen = HashSet::new();
@@ -324,35 +322,52 @@ fn annotate(task: &mut Map, text: &str, mut time: i64) {
     task.insert(format!("annotation_{time}"), text.into());
 }
 
-/// The Tasks whose deletion is confirmed.
-fn confirm_delete(
+/// The Tasks to go on with: those whose change is confirmed, and those that will not change.
+fn confirm_each(
     tasks: &Tasks,
     uuids: Vec<Uuid>,
+    action: &Action,
+    modification: &Modification,
     affected: bool,
     out: &mut dyn Write,
 ) -> Result<Vec<Uuid>> {
+    let (ask_as, refused) = match action {
+        Action::Modify => ("Modify", "modified"),
+        Action::Start => ("Start", "started"),
+        Action::Stop => ("Stop", "stopped"),
+        Action::Done => ("Complete", "completed"),
+        Action::Delete => ("Delete", "deleted"),
+        Action::Annotate => ("Annotate", "annotated"),
+        Action::Denotate(_) => ("Denotate", "denotated"),
+    };
     let answers: &[&str] = if uuids.len() > 1 {
         &["yes", "no", "all", "quit"]
     } else {
         &["yes", "no"]
     };
+    let time = Utc::now().timestamp();
     let mut all = false;
     let mut confirmed = Vec::new();
     for uuid in uuids {
-        let Some(task) = tasks.all.get(&uuid) else {
+        let Some(old) = tasks.all.get(&uuid) else {
             continue;
         };
-        if !all && task.get("status").is_none_or(|status| status != "deleted") {
+        let label = tasks.label(uuid);
+        let mut task = old.clone();
+        let changes = act(action, &label, &mut task, modification, time)?.is_ok() && {
+            apply(tasks, uuid, &mut task, &modification.changes)?;
+            !modification.text.is_empty() && !matches!(action, Action::Modify) || task != *old
+        };
+        if changes && !all {
             let question = format!(
-                "Delete task {} '{}'?",
-                tasks.label(uuid),
-                task.get("description").map_or("", String::as_str)
+                "{ask_as} task {label} '{}'?",
+                old.get("description").map_or("", String::as_str)
             );
             let answer = ask(&question, answers, out)?;
             all = answer == "all";
             if answer != "yes" && !all {
                 if affected {
-                    writeln!(out, "Task not deleted.")?;
+                    writeln!(out, "Task not {refused}.")?;
                 }
                 if answer == "quit" {
                     break;
@@ -370,7 +385,7 @@ pub fn ask(question: &str, answers: &[&'static str], out: &mut dyn Write) -> Res
     let input = io::stdin();
     if !input.is_terminal() {
         eprintln!(
-            "{question} Input is redirected, so nothing was changed. Pass rc.confirmation=off to go ahead."
+            "{question} Input is redirected, so nothing was changed. Pass rc.confirmation=off, and rc.bulk=0 for several Tasks, to go ahead."
         );
         return Ok("quit");
     }

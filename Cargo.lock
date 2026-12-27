@@ -657,6 +657,7 @@ name = "taskwarrior-powershell"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "regex",
  "rusqlite",
  "serde_json",
  "taskchampion",

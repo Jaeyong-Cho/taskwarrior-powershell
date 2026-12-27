@@ -52,7 +52,7 @@ foreach ($case in $cases) {
     if ($case.fixture) { Copy-Item "$PSScriptRoot/fixtures/taskchampion.sqlite3" $env:TASKDATA }
     $start = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     $codes = @(foreach ($step in $case.steps) {
-            (Invoke-Exe (@('rc.confirmation=off') + @(Expand-Step $step))).Code
+            (Invoke-Exe (@('rc.confirmation=off', 'rc.bulk=0') + @(Expand-Step $step))).Code
         })
     $export = (Invoke-Exe 'export').Out
     [IO.File]::WriteAllText("$env:TASKDATA/export.json", $export, $utf8)
@@ -83,6 +83,15 @@ Assert ($said[2] -ceq 'due:today +notag') "-- was lost by add: $($said[2])"
 Assert ($said[3] -ceq '007 00123456 1e3 2kb 0x10') "numbers changed: $($said[3])"
 Assert ($said[4] -ceq 'a,b -x:y') "commas or colons changed: $($said[4])"
 Assert (@($tasks | Where-Object start).Count -eq 2) 'two Tasks were not started'
+
+function Find([string[]]$Filter) {
+    @(((& $Exe rc.gc=0 @Filter export) -join "`n" | ConvertFrom-Json) | ForEach-Object { $_ }).Count
+}
+Assert ((Find "(project:$korean +ACTIVE)") -eq 2) 'a filter in one argument'
+Assert ((Find '(project:', 'or', '+ACTIVE)') -eq (Find '(project: or +ACTIVE)')) 'a filter in several arguments'
+Assert ((Find 'rc.regex=0', "description.contains:$korean cp949") -eq 1) 'Korean with a space'
+Assert ((Find 'rc.regex=0', 'description.contains:project:x (') -eq 0) 'a parenthesis in a search'
+Assert ((Find '!(+ACTIVE)') -eq 3) '! before a parenthesis'
 
 Write-Host '== on a console, which takes UTF-16'
 $env:TASKDATA = "$Out/console"

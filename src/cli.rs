@@ -1,4 +1,4 @@
-//! The command line: `rc.` arguments, IDs and UUIDs, a command, and what follows it.
+//! The command line: `rc.` arguments, a filter, a command, and what follows it.
 
 use std::collections::BTreeMap;
 
@@ -6,7 +6,8 @@ use chrono::{DateTime, Local};
 
 use crate::config::Config;
 use crate::error::{Result, fail};
-use crate::modification::{self, Modification, Target, parse_id};
+use crate::filter::Filter;
+use crate::modification::{self, Modification, Target};
 
 const COMMANDS: [&str; 10] = [
     "add", "modify", "start", "stop", "done", "delete", "annotate", "denotate", "undo", "export",
@@ -27,24 +28,24 @@ pub enum Action {
 pub enum Command {
     Add(Modification),
     Edit {
-        targets: Vec<Target>,
+        filter: Filter,
         action: Action,
         modification: Modification,
     },
     Undo,
-    /// Every Task when there are no targets.
-    Export(Vec<Target>),
+    /// Every Task when there is no filter.
+    Export(Option<Filter>),
 }
 
 /// The arguments, apart from their meaning.
 pub struct Line {
     pub overrides: BTreeMap<String, String>,
     name: &'static str,
-    targets: Vec<Target>,
+    filter: Vec<String>,
     words: Vec<String>,
 }
 
-/// Splits off the `rc.` arguments, then finds the command and its targets.
+/// Splits off the `rc.` arguments, then finds the command and the filter before it.
 pub fn split(arguments: Vec<String>) -> Result<Line> {
     let mut overrides = BTreeMap::new();
     let mut rest = Vec::new();
@@ -72,30 +73,10 @@ pub fn split(arguments: Vec<String>) -> Result<Line> {
     };
     let words = rest.split_off(position + 1);
     rest.pop();
-    let mut targets = Vec::new();
-    for argument in &rest {
-        for item in argument.split(',') {
-            let range = item
-                .split_once('-')
-                .and_then(|(from, to)| Some((parse_id(from)?, parse_id(to)?)));
-            let target = match range {
-                Some((from, to)) => Target::Ids(from.min(to), from.max(to)),
-                None => match Target::parse(item) {
-                    Some(target) => target,
-                    None => {
-                        return fail(format!(
-                            "'{argument}' is not an ID or a UUID. Filters are not supported yet."
-                        ));
-                    }
-                },
-            };
-            targets.push(target);
-        }
-    }
     Ok(Line {
         overrides,
         name,
-        targets,
+        filter: rest,
         words,
     })
 }
@@ -117,7 +98,7 @@ fn rc_argument(argument: &str) -> Option<(&str, &str)> {
 pub fn parse(line: Line, config: &Config, now: DateTime<Local>) -> Result<Command> {
     let Line {
         name,
-        targets,
+        filter,
         words,
         ..
     } = line;
@@ -128,13 +109,13 @@ pub fn parse(line: Line, config: &Config, now: DateTime<Local>) -> Result<Comman
             if modification.text.is_empty() {
                 return fail("Additional text must be provided.");
             }
-            if !targets.is_empty() {
-                return fail("add takes no ID or UUID before it.");
+            if !filter.is_empty() {
+                return fail("add takes no filter before it.");
             }
             return Ok(Command::Add(modification));
         }
         "undo" => {
-            if !targets.is_empty() || !words.is_empty() {
+            if !filter.is_empty() || !words.is_empty() {
                 return fail("undo takes no arguments.");
             }
             return Ok(Command::Undo);
@@ -143,7 +124,7 @@ pub fn parse(line: Line, config: &Config, now: DateTime<Local>) -> Result<Comman
             if !words.is_empty() {
                 return fail("export takes no arguments after it.");
             }
-            return Ok(Command::Export(targets));
+            return Ok(Command::Export(Filter::parse(&filter, config, now)?));
         }
         "modify" => Action::Modify,
         "start" => Action::Start,
@@ -154,8 +135,37 @@ pub fn parse(line: Line, config: &Config, now: DateTime<Local>) -> Result<Comman
         "denotate" => Action::Denotate(words.join(" ")),
         _ => unreachable!("split finds only the commands"),
     };
-    if targets.is_empty() {
-        return fail(format!("Say which tasks to {name}, by ID or UUID."));
+    let Some(filter) = Filter::parse(&filter, config, now)? else {
+        return fail(format!(
+            "Say which tasks to {name}, by ID, UUID or another filter."
+        ));
+    };
+    if let Some(doubt) = &filter.doubt {
+        return fail(doubt.clone());
+    }
+    // The official program narrows these commands by the Context, which is not supported.
+    let by_context = !matches!(action, Action::Modify | Action::Annotate);
+    if let Some(context) = config
+        .context()
+        .filter(|_| by_context && !filter.has_targets)
+    {
+        return fail(format!(
+            "The Context '{context}' is active, which is not supported yet. Pass rc.context= to leave it out."
+        ));
+    }
+    // It takes a UUID after the command for part of the filter, when the filter has none.
+    let typed = words.iter().take_while(|word| *word != "--");
+    for word in typed {
+        if !filter.has_targets && matches!(Target::parse(word), Some(Target::Uuid(_))) {
+            return fail(format!(
+                "'{word}' after the command: put a UUID before it, or -- before text."
+            ));
+        }
+        if matches!(action, Action::Modify) && modification::is_doubtful_removal(word) {
+            return fail(format!(
+                "'{word}' is not a tag name, and versions of the official program differ on it. Put -- before it to make it the text."
+            ));
+        }
     }
     let modification = match action {
         Action::Denotate(_) => Modification::default(),
@@ -168,7 +178,7 @@ pub fn parse(line: Line, config: &Config, now: DateTime<Local>) -> Result<Comman
         return fail("Additional text must be provided.");
     }
     Ok(Command::Edit {
-        targets,
+        filter,
         action,
         modification,
     })

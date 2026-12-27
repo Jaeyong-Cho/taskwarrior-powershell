@@ -20,6 +20,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # Both are linked by taskchampion already. Its API is async, and `export` writes JSON strings.
 tokio = { version = "1", features = ["rt"] }
 serde_json = "1"
+# For `rc.regex`. A dependency of taskchampion already.
+regex = { version = "1", default-features = false, features = ["std", "perf"] }
 
 [dev-dependencies]
 tempfile = "3"

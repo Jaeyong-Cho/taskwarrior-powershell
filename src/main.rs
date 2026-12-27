@@ -7,6 +7,7 @@ mod date;
 mod edit;
 mod error;
 mod export;
+mod filter;
 mod modification;
 mod store;
 mod undo;
@@ -62,12 +63,12 @@ fn run(out: &mut dyn Write) -> Result<Outcome> {
         match command {
             Command::Add(modification) => edit::add(&config, modification, out).await,
             Command::Edit {
-                targets,
+                filter,
                 action,
                 modification,
-            } => edit::edit(&config, &targets, &action, &modification, out).await,
+            } => edit::edit(&config, &filter, &action, &modification, out).await,
             Command::Undo => undo::undo(&config, out).await,
-            Command::Export(targets) => export::export(&config, &targets, out).await,
+            Command::Export(filter) => export::export(&config, filter.as_ref(), out).await,
         }
     })
 }

@@ -163,5 +163,33 @@
     ["2", "modify", "depends:1", "project:"],
     ["undo"],
     ["add", "new", "depends:1"]
+  ]},
+  {"name": "filters-write", "steps": [
+    ["add", "a", "project:home", "+errand"],
+    ["add", "b", "project:home.garden"],
+    ["add", "c", "project:homework", "+next"],
+    ["add", "d", "project:work", "due:today"],
+    ["add", "한글 (작업)", "depends:4"],
+    ["add", "f", "wait:2030-01-01"],
+    ["add", "g", "wait:2020-01-01"],
+    ["project:home", "modify", "+prefix"],
+    ["project.is:home", "annotate", "exactly home"],
+    ["(project:home or +errand) -next", "modify", "priority:L"],
+    ["+BLOCKING", "start"],
+    ["+BLOCKED", "modify", "+held"],
+    ["description.contains:(작업)", "modify", "+korean"],
+    ["rc.regex=0", "description.contains:한글 (작업)", "annotate", "literal"],
+    ["+WAITING", "modify", "+later"],
+    ["+PENDING", "-BLOCKED", "due.none:", "modify", "scheduled:2031-01-01"],
+    ["1", "or", "+next", "start"],
+    ["/exactly/", "stop"],
+    ["+ACTIVE", "done"],
+    ["status:completed", "modify", "+finished"],
+    ["!", "(", "+errand", "or", "+next", ")", "modify", "+rest"],
+    ["due:today", "done"],
+    ["-held", "-rest", "delete"],
+    ["project:nowhere", "done"],
+    ["undo"],
+    ["status:deleted", "modify", "+gone"]
   ]}
 ]

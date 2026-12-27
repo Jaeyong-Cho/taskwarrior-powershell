@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
 use rusqlite::Connection;
@@ -413,5 +413,5 @@ fn an_argument_that_is_not_unicode_is_refused() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
-    assert!(!Path::new(&home.database()).exists());
+    assert!(!home.database().exists());
 }

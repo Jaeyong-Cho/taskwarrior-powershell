@@ -35,6 +35,8 @@ def linked():
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     print("task.exe contains the following software.\n")
+    print("Parts of it follow the source of Taskwarrior, https://github.com/GothenburgBitFactory/taskwarrior:\n")
+    print((Path(__file__).parent / "taskwarrior-license.txt").read_text(encoding="utf-8"))
     print("SQLite, compiled from the source that libsqlite3-sys carries, is in the public domain:")
     print("https://sqlite.org/copyright.html\n")
     print("The Rust standard library is under the MIT or the Apache 2.0 licence:")

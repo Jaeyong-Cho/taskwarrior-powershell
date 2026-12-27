@@ -1,6 +1,5 @@
 /.claude/worktrees
-# Built by scripts/build.ps1.
-/src/TaskwarriorPowerShell.dll
+/target
 __pycache__/
 # Left by reading a database.
 *.sqlite3-shm

@@ -1,6 +1,6 @@
 name: CI
 
-# To release: raise ModuleVersion in src/TaskwarriorPowerShell.psd1 on `develop`, then
+# To release: raise the version in Cargo.toml on `develop`, then
 # `git push origin develop:release`.
 on:
   push:
@@ -35,6 +35,42 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install # the version named in rust-toolchain.toml
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- --deny warnings
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: task-windows
+          path: target/release/task.exe
+          if-no-files-found: error
+      # One static program for the containers of both official tasks.
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          rustup target add x86_64-unknown-linux-musl
+          cargo build --release --locked --target x86_64-unknown-linux-musl
+          python3 scripts/notices.py >/dev/null
+      - if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v7
+        with:
+          name: task-linux
+          path: target/x86_64-unknown-linux-musl/release/task
+          if-no-files-found: error
+
+  cases:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
         shell: [powershell, pwsh] # Windows PowerShell 5.1 and PowerShell 7
     runs-on: windows-latest
     defaults:
@@ -42,45 +78,54 @@ jobs:
         shell: ${{ matrix.shell }}
     steps:
       - uses: actions/checkout@v7
-      - run: Test-ModuleManifest src/TaskwarriorPowerShell.psd1
-      # One library for both shells, so Windows PowerShell builds it in both jobs.
-      - run: scripts/build.ps1
-        shell: powershell
+      - uses: actions/download-artifact@v7
+        with:
+          name: task-windows
+          path: bin
       # Away from UTC, so that a date read in the wrong zone shows.
       - run: Set-TimeZone -Id 'Korea Standard Time'
-      - run: tests/run.ps1 -Out out
-      - run: tests/startup.ps1 -Data "$pwd/out/entry"
+      - run: tests/run.ps1 -Exe bin/task.exe -Out out
+      - run: tests/quoting.ps1 -Exe bin/task.exe -Data "$env:RUNNER_TEMP/quoting"
+      - run: tests/startup.ps1 -Exe bin/task.exe -Out "$env:RUNNER_TEMP/startup"
+      # A Windows that has no Visual C++ runtime must run it.
+      - run: |
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$pwd/bin/task.exe"))
+          if ($text -match '(?i)vcruntime\d*\.dll|msvcp\d*\.dll|api-ms-win-crt') { throw "task.exe needs $($Matches[0])" }
+          "task.exe is $((Get-Item bin/task.exe).Length) bytes"
       - uses: actions/upload-artifact@v7
         with:
           name: results-${{ matrix.shell }}
           path: out
           if-no-files-found: error
-      - if: matrix.shell == 'powershell'
-        uses: actions/upload-artifact@v7
-        with:
-          name: library
-          path: src/TaskwarriorPowerShell.dll
-          if-no-files-found: error
 
-  # The official program runs the same commands, compares, and undoes what PowerShell wrote on Windows.
+  # The official program runs the same commands, compares, undoes what was written on Windows,
+  # and takes turns with this program on one database.
   official:
-    needs: test
+    needs: cases
     strategy:
       fail-fast: false
       matrix:
         shell: [powershell, pwsh]
+        official:
+          - { image: 'fedora:45', version: '3.4.2', install: 'dnf install -y task python3 tzdata' }
+          - { image: 'alpine:edge', version: '3.6.', install: 'apk add task3 task3-doc python3 tzdata' }
     runs-on: ubuntu-latest
-    container: fedora:latest
+    container: ${{ matrix.official.image }}
     env:
       TZ: Asia/Seoul
     steps:
-      - run: dnf install -y task python3 tzdata
+      - run: ${{ matrix.official.install }}
+      - run: task --version | grep '^${{ matrix.official.version }}'
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
         with:
           name: results-${{ matrix.shell }}
           path: out
-      - run: python3 tests/official.py out
+      - uses: actions/download-artifact@v7
+        with:
+          name: task-linux
+          path: bin
+      - run: chmod +x bin/task && python3 tests/official.py out --exe bin/task
 
   publish:
     if: github.ref == 'refs/heads/release'
@@ -92,16 +137,18 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # release-check compares with develop
-      # The library that the tests ran with.
+      - run: rustup toolchain install
+      # The program that the tests ran with.
       - uses: actions/download-artifact@v7
         with:
-          name: library
-          path: library
+          name: task-windows
+          path: dist
       - run: |
           version=$(scripts/release-check.sh)
-          cp -R src TaskwarriorPowerShell
-          cp library/TaskwarriorPowerShell.dll TaskwarriorPowerShell
-          zip -r TaskwarriorPowerShell.zip TaskwarriorPowerShell
-          gh release create "v$version" TaskwarriorPowerShell.zip --target "$GITHUB_SHA" --title "v$version" --generate-notes
+          mv dist/task.exe dist/task-windows-x64.exe
+          (cd dist && sha256sum task-windows-x64.exe >task-windows-x64.exe.sha256)
+          cargo fetch --locked
+          python3 scripts/notices.py >dist/THIRD-PARTY-NOTICES.txt
+          gh release create "v$version" dist/* --target "$GITHUB_SHA" --title "v$version" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}

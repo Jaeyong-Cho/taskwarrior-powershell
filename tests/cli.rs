@@ -1,0 +1,417 @@
+//! What the program does, run as another program runs it: arguments in, output and exit code out,
+//! and the database left behind.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+use rusqlite::Connection;
+use serde_json::Value;
+use tempfile::TempDir;
+
+const FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/taskchampion.sqlite3"
+);
+
+/// A directory of its own with an empty taskrc, and `data` as the database directory.
+struct Home(TempDir);
+
+impl Home {
+    fn new() -> Home {
+        let home = Home(TempDir::new().unwrap());
+        fs::write(home.path("taskrc"), "").unwrap();
+        home
+    }
+
+    fn with_fixture() -> Home {
+        let home = Home::new();
+        fs::create_dir(home.path("data")).unwrap();
+        fs::copy(FIXTURE, home.database()).unwrap();
+        home
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.0.path().join(name)
+    }
+
+    fn database(&self) -> PathBuf {
+        self.path("data").join("taskchampion.sqlite3")
+    }
+
+    /// `task` that sees no settings but the ones of this directory.
+    fn command(&self, arguments: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_task"));
+        command
+            .args(arguments)
+            .env("TASKDATA", self.path("data"))
+            .env("TASKRC", self.path("taskrc"))
+            .env("HOME", self.0.path())
+            .env("USERPROFILE", self.0.path())
+            .stdin(Stdio::null());
+        command
+    }
+
+    fn run(&self, arguments: &[&str]) -> Said {
+        Said::from(self.command(arguments).output().unwrap())
+    }
+
+    /// Runs a command that must succeed.
+    fn ok(&self, arguments: &[&str]) -> String {
+        let said = self.run(arguments);
+        assert_eq!(said.code, 0, "{arguments:?}: {}", said.error);
+        said.out
+    }
+
+    fn export(&self, arguments: &[&str]) -> Vec<Value> {
+        serde_json::from_str(&self.ok(&[arguments, &["export"]].concat())).unwrap()
+    }
+
+    /// The Tasks of `export`, by description.
+    fn tasks(&self) -> BTreeMap<String, Value> {
+        self.export(&[])
+            .into_iter()
+            .map(|task| (task["description"].as_str().unwrap().into(), task))
+            .collect()
+    }
+
+    fn rows(&self, sql: &str) -> Vec<String> {
+        let database = Connection::open(self.database()).unwrap();
+        let mut statement = database.prepare(sql).unwrap();
+        statement
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    /// Everything that is stored, and the version of the schema.
+    fn contents(&self) -> Vec<String> {
+        [
+            "select uuid || data from tasks order by uuid",
+            "select id || ' ' || uuid from working_set order by id",
+            "select data from operations order by id",
+            "select major || '.' || minor from version",
+            "select coalesce(sql, name) from sqlite_master order by name",
+        ]
+        .into_iter()
+        .flat_map(|sql| self.rows(sql))
+        .collect()
+    }
+}
+
+struct Said {
+    code: i32,
+    out: String,
+    error: String,
+}
+
+impl From<Output> for Said {
+    fn from(output: Output) -> Said {
+        Said {
+            code: output.status.code().unwrap(),
+            out: String::from_utf8(output.stdout).unwrap(),
+            error: String::from_utf8(output.stderr).unwrap(),
+        }
+    }
+}
+
+#[test]
+fn adds_and_exports_utf8_one_task_per_line() {
+    let home = Home::new();
+    let long = "긴 말 ".repeat(100);
+    assert_eq!(
+        home.ok(&["add", &long, "project:홈", "+집"]),
+        "Created task 1.\n"
+    );
+    let out = home.ok(&["export"]);
+    assert_eq!(out.lines().count(), 3, "{out}");
+    assert!(out.contains("\"project\":\"홈\""), "{out}");
+    let task = &home.export(&[])[0];
+    assert_eq!(task["description"], long.trim());
+    assert_eq!(task["tags"][0], "집");
+    assert_eq!(task["status"], "pending");
+}
+
+#[test]
+fn an_unsupported_form_is_refused_before_anything_is_written() {
+    let home = Home::new();
+    let refused: &[&[&str]] = &[
+        &["add", "x", "due:later"],
+        &["add", "x", "due:2027-1-5"],
+        &["add", "x", "due:3D"],
+        &["add", "x", "due:now+3d"],
+        &["add", "x", "due:1799074800"],
+        &["add", "x", "recur:daily"],
+        &["add", "x", "status:completed"],
+        &["add", "x", "entry:today"],
+        &["add", "x", "description:y"],
+        &["add", "x", "limit:1"],
+        &["add", "x", "due.before:today"],
+        &["add", "x", "/a/b/"],
+        &["1", "modify", "/a/b/"],
+        &["done"],
+        &["+tag", "done"],
+        &["project:x", "export"],
+        &["1"],
+        &["undo", "now"],
+        &["1", "modify", "uuid:x"],
+    ];
+    for arguments in refused {
+        let said = home.run(arguments);
+        assert_eq!(said.code, 2, "{arguments:?}: {}", said.out);
+        assert!(
+            said.out.is_empty() && !said.error.is_empty(),
+            "{arguments:?}"
+        );
+    }
+    assert!(
+        !home.path("data").exists(),
+        "a refused command made a database"
+    );
+
+    home.ok(&["add", "kept"]);
+    let before = home.contents();
+    for arguments in refused
+        .iter()
+        .chain([&["1", "modify", "depends:9"][..]].iter())
+    {
+        assert_eq!(home.run(arguments).code, 2, "{arguments:?}");
+    }
+    assert_eq!(home.contents(), before);
+}
+
+#[test]
+fn one_undo_takes_back_one_command() {
+    let home = Home::new();
+    home.ok(&["add", "a"]);
+    home.ok(&["add", "b"]);
+    // Not by `export`, which would take the IDs from completed Tasks.
+    let stored = || home.rows("select uuid || data from tasks order by uuid");
+    let added = stored();
+    home.ok(&["1,2", "done"]);
+    assert_eq!(home.tasks()["a"]["status"], "completed");
+    home.ok(&["rc.confirmation=off", "undo"]);
+    assert_eq!(home.tasks()["a"]["status"], "pending");
+    assert_eq!(stored().len(), added.len());
+    home.ok(&["rc.confirmation=off", "undo"]);
+    assert_eq!(home.tasks().keys().collect::<Vec<_>>(), ["a"]);
+}
+
+#[test]
+fn a_task_left_as_it_was_exits_with_1() {
+    let home = Home::new();
+    home.ok(&["add", "a"]);
+    let said = home.run(&["1", "stop"]);
+    assert_eq!(said.code, 1);
+    assert_eq!(said.out, "Task 1 'a' not started.\nStopped 0 tasks.\n");
+    let said = home.run(&["9", "done"]);
+    assert_eq!(
+        (said.code, said.error.as_str()),
+        (1, "No tasks specified.\n")
+    );
+}
+
+#[test]
+fn redirected_input_answers_no() {
+    let home = Home::new();
+    home.ok(&["add", "a"]);
+    for arguments in [&["1", "delete"][..], &["undo"]] {
+        let said = home.run(arguments);
+        assert_eq!(said.code, 1, "{arguments:?}");
+        assert!(said.error.contains("Input is redirected"), "{}", said.error);
+        assert_eq!(home.tasks()["a"]["status"], "pending");
+    }
+    home.ok(&["rc.confirmation=0", "1", "delete"]);
+    assert_eq!(home.tasks()["a"]["status"], "deleted");
+}
+
+#[test]
+fn rc_verbose_chooses_the_messages() {
+    let home = Home::new();
+    assert_eq!(home.ok(&["rc.verbose=nothing", "add", "a"]), "");
+    let said = home.ok(&["rc.verbose=new-uuid", "add", "b"]);
+    assert_eq!(
+        said,
+        format!(
+            "Created task {}.\n",
+            home.tasks()["b"]["uuid"].as_str().unwrap()
+        )
+    );
+}
+
+#[test]
+fn the_database_is_where_the_settings_say() {
+    let home = Home::new();
+    let database = |directory: &str| home.path(directory).join("taskchampion.sqlite3");
+    let add = |command: &mut Command| assert!(command.output().unwrap().status.success());
+
+    let location = format!(
+        "# comment\ndata.location={}  # another\n",
+        home.path("from-taskrc").display()
+    );
+    fs::write(home.path("other-taskrc"), location).unwrap();
+    let other = format!("rc:{}", home.path("other-taskrc").display());
+    add(home.command(&[&other, "add", "x"]).env_remove("TASKDATA"));
+    assert!(database("from-taskrc").exists());
+
+    let argument = format!("rc.data.location={}", home.path("from-argument").display());
+    add(&mut home.command(&[&argument, "add", "x"]));
+    assert!(database("from-argument").exists());
+
+    add(home.command(&["add", "x"]).env_remove("TASKDATA"));
+    assert!(database(".task").exists(), "~/.task");
+    add(&mut home.command(&["rc.data.location=~/tilde", "add", "x"]));
+    assert!(database("tilde").exists());
+}
+
+#[test]
+fn a_user_defined_attribute_is_refused_by_name() {
+    let home = Home::new();
+    fs::write(home.path("taskrc"), "uda.estimate.type=numeric\n").unwrap();
+    let said = home.run(&["add", "x", "est:3"]);
+    assert_eq!(said.code, 2);
+    assert!(said.error.contains("'estimate'"), "{}", said.error);
+}
+
+#[test]
+fn a_database_of_a_newer_major_version_is_refused() {
+    let home = Home::new();
+    home.ok(&["add", "x"]);
+    Connection::open(home.database())
+        .unwrap()
+        .execute("update version set major = 1", [])
+        .unwrap();
+    let before = home.contents();
+    for arguments in [&["export"][..], &["add", "y"]] {
+        assert_eq!(home.run(arguments).code, 2, "{arguments:?}");
+    }
+    assert_eq!(home.contents(), before);
+}
+
+#[test]
+fn export_renumbers_and_expires() {
+    let home = Home::new();
+    home.ok(&["add", "expired", "until:2020-01-01"]);
+    home.ok(&["add", "first"]);
+    home.ok(&["add", "second"]);
+    home.ok(&["2", "done"]);
+    let tasks = home.tasks();
+    assert_eq!(tasks["expired"]["status"], "deleted");
+    // The ID of the completed Task is given to the next one.
+    assert_eq!(tasks["second"]["id"], 2);
+}
+
+#[test]
+fn export_with_gc_off_writes_nothing() {
+    let home = Home::new();
+    home.ok(&["add", "expired", "until:2020-01-01"]);
+    home.ok(&["add", "first"]);
+    home.ok(&["add", "second"]);
+    home.ok(&["2", "done"]);
+    let before = (fs::read(home.database()).unwrap(), home.contents());
+    let tasks: BTreeMap<_, _> = home
+        .export(&["rc.gc=0"])
+        .into_iter()
+        .map(|task| (task["description"].as_str().unwrap().to_owned(), task))
+        .collect();
+    assert_eq!(tasks["expired"]["status"], "pending");
+    assert_eq!(tasks["second"]["id"], 3);
+    assert_eq!(
+        (fs::read(home.database()).unwrap(), home.contents()),
+        before
+    );
+    home.export(&["rc.gc=off", "1"]);
+    assert_eq!(fs::read(home.database()).unwrap(), before.0);
+}
+
+/// The fixture has the schema that the official task 3.4.2 writes.
+#[test]
+fn export_with_gc_off_keeps_an_older_schema() {
+    let home = Home::with_fixture();
+    let before = home.contents();
+    assert!(before.contains(&"0.1".to_owned()), "{before:?}");
+    let bytes = fs::read(home.database()).unwrap();
+    assert_eq!(home.export(&["rc.gc=0"]).len(), 5);
+    assert_eq!(home.contents(), before);
+    assert_eq!(fs::read(home.database()).unwrap(), bytes);
+
+    home.ok(&["export"]);
+    assert_eq!(
+        home.rows("select major || '.' || minor from version"),
+        ["0.2"]
+    );
+}
+
+#[test]
+fn export_with_gc_off_creates_no_database() {
+    let home = Home::new();
+    assert_eq!(home.ok(&["rc.gc=0", "export"]), "[\n]\n");
+    assert!(!home.path("data").exists());
+    // With gc on, as the official program.
+    assert_eq!(home.ok(&["export"]), "[\n]\n");
+    assert!(home.database().exists());
+}
+
+#[test]
+fn programs_that_add_at_once_all_get_their_task() {
+    let home = Home::new();
+    home.ok(&["add", "first"]);
+    let children: Vec<_> = (0..8)
+        .map(|i| {
+            home.command(&["add", &format!("task {i}")])
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    for child in children {
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let mut ids: Vec<u64> = home
+        .export(&[])
+        .iter()
+        .map(|task| task["id"].as_u64().unwrap())
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids, (1..=9).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_reader_that_stops_reading_is_not_an_error() {
+    let home = Home::new();
+    for _ in 0..30 {
+        home.ok(&["add", &"x".repeat(4000)]);
+    }
+    let mut child = home
+        .command(&["export"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let said = Said::from(child.wait_with_output().unwrap());
+    assert_eq!((said.code, said.error.as_str()), (0, ""));
+}
+
+#[cfg(unix)]
+#[test]
+fn an_argument_that_is_not_unicode_is_refused() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let home = Home::new();
+    let output = home
+        .command(&["add"])
+        .arg(OsStr::from_bytes(b"\xff"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(!Path::new(&home.database()).exists());
+}

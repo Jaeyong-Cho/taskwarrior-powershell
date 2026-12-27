@@ -1,9 +1,11 @@
-"""Checks what tests/run.ps1 wrote against the official task, which must be installed.
+"""Checks task.exe against the official task, which must be installed.
 
-    python3 tests/official.py <directory that run.ps1 wrote>
+    python3 tests/official.py <directory that run.ps1 wrote> [--exe <task built here>]
+    python3 tests/official.py <empty directory> --exe <task built here>
 
-Each case of cases.json is also run through the official task on a database of its own. Exit codes,
-exports, rows, IDs and operations must agree. Then the official task changes the PowerShell database,
+With an empty directory, the cases run here first. With --exe, the two programs also take turns
+on one database. Each case of cases.json is also run through the official task on a database of its own. Exit codes,
+exports, rows, IDs and operations must agree. Then the official task changes the database of task.exe,
 and undoes both databases step by step until nothing is left, which must agree at every step.
 """
 
@@ -23,11 +25,14 @@ FIXTURE = TESTS / "fixtures" / "taskchampion.sqlite3"
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
-def task(data, *args):
+def run(program, data, *args):
     env = dict(os.environ, TASKDATA=str(data), TASKRC=os.devnull)
+    return subprocess.run([program, *args], env=env, capture_output=True, encoding="utf-8", stdin=subprocess.DEVNULL)
+
+
+def task(data, *args):
     # The official task asks about three or more changes even without confirmation.
-    command = ["task", "rc.confirmation=off", "rc.bulk=0", "rc.dependency.confirmation=0", *args]
-    return subprocess.run(command, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    return run("task", data, "rc.confirmation=off", "rc.bulk=0", "rc.dependency.confirmation=0", *args)
 
 
 def query(data, sql):
@@ -123,11 +128,11 @@ class Normal:
 failures = []
 
 
-def check(what, powershell, official):
-    if powershell != official:
+def check(what, rust, official):
+    if rust != official:
         dump = lambda x: json.dumps(x, ensure_ascii=False, sort_keys=True)
         failures.append(what)
-        print(f"FAIL: {what}\n  PowerShell: {dump(powershell)}\n  official:   {dump(official)}")
+        print(f"FAIL: {what}\n  task.exe: {dump(rust)}\n  official: {dump(official)}")
 
 
 def schema(data):
@@ -147,22 +152,23 @@ def run_case(case, out):
     check(f"{name}: exit codes", result["codes"], codes)
 
     exported = task(theirs, "export")
-    ps, official = Normal(mine, result["start"]), Normal(theirs, start)
-    ps_export = ps.export((mine / "export.json").read_text(encoding="utf-8"))
-    check(f"{name}: export", ps_export, official.export(exported.stdout))
-    check(f"{name}: the official task reads the database alike", ps.export(task(mine, "export").stdout), ps_export)
-    ps_state, official_state = ps.state(mine), official.state(theirs)
-    for part in ps_state:
-        check(f"{name}: {part}", ps_state[part], official_state[part])
-    if not case.get("fixture"):
+    ours, official = Normal(mine, result["start"]), Normal(theirs, start)
+    our_export = ours.export((mine / "export.json").read_text(encoding="utf-8"))
+    check(f"{name}: export", our_export, official.export(exported.stdout))
+    check(f"{name}: the official task reads the database alike", ours.export(task(mine, "export").stdout), our_export)
+    our_state, official_state = ours.state(mine), official.state(theirs)
+    for part in our_state:
+        check(f"{name}: {part}", our_state[part], official_state[part])
+    # An older official task writes an older schema, which task.exe brings up to date.
+    if not case.get("fixture") and schema(mine)[1] == schema(theirs)[1]:
         check(f"{name}: schema", schema(mine), schema(theirs))
 
-    # A Task that PowerShell wrote, changed by the official task.
+    # A Task that task.exe wrote, changed by the official task.
     for data in (mine, theirs):
         for row in query(data, "select id from working_set order by id limit 1"):
             task(data, str(row[0]), "modify", "+official", "project:from.official")
             task(data, str(row[0]), "annotate", "official note")
-    check(f"{name}: after the official task changed it", ps.state(mine)["rows"], official.state(theirs)["rows"])
+    check(f"{name}: after the official task changed it", ours.state(mine)["rows"], official.state(theirs)["rows"])
 
     for step in range(100):
         if not query(mine, "select 1 from operations") and not query(theirs, "select 1 from operations"):
@@ -172,14 +178,111 @@ def run_case(case, out):
             if undone.returncode:
                 failures.append(f"{name}: undo")
                 print(f"FAIL: {name}: undo {step}: {undone.stderr}")
-        check(f"{name}: after undo {step + 1}", ps.state(mine), official.state(theirs))
+        check(f"{name}: after undo {step + 1}", ours.state(mine), official.state(theirs))
     print(f"{name}: {len(case['steps'])} commands, {step} undos")
+
+
+def write_results(exe, cases, out):
+    """What tests/run.ps1 does on Windows."""
+    for case in cases:
+        data = out / case["name"]
+        data.mkdir(parents=True)
+        if case.get("fixture"):
+            fixture_copy(data)
+        start = int(time.time())
+        codes = [run(exe, data, "rc.confirmation=off", *[expand(data, a) for a in step]).returncode
+                 for step in case["steps"]]
+        export = run(exe, data, "export")
+        (data / "export.json").write_text(export.stdout, encoding="utf-8")
+        (data / "result.json").write_text(json.dumps({"start": start, "codes": codes}), encoding="utf-8")
+
+
+def take_turns(exe):
+    """One database, changed by one program and then the other, and undone by both in turn."""
+    for first in ("official", "task.exe"):
+        data = Path(tempfile.mkdtemp())
+
+        def official(*args):
+            done = task(data, *args)
+            assert done.returncode == 0, f"{first} first: official {args}: {done.stderr}"
+            return done.stdout
+
+        def ours(*args):
+            done = run(exe, data, "rc.confirmation=off", *args)
+            assert done.returncode == 0, f"{first} first: task.exe {args}: {done.stderr}"
+            return done.stdout
+
+        def agree(what):
+            def read(text):
+                tasks = json.loads(text)
+                for one in tasks:
+                    one.pop("urgency", None)
+                    one.get("depends", []).sort()
+                    one.get("tags", []).sort()
+                return sorted(tasks, key=lambda t: t["uuid"])
+
+            check(f"turns, {first} first: {what}", read(ours("rc.gc=0", "export")), read(official("rc.gc=0", "export")))
+
+        a, b = (official, ours) if first == "official" else (ours, official)
+        a("add", "한글", "project:홈", "+집", "due:2027-01-05")
+        b("add", "second", "depends:1")
+        a("add", "third")
+        agree("added")
+        b("1", "start")
+        a("1", "annotate", "note", "of", "one")
+        b("2", "modify", "depends:-1", "priority:H")
+        a("3", "done")
+        b("1", "modify", "changed", "-집", "+새")
+        a("2", "delete")
+        b("add", "fourth", "depends:1")
+        agree("changed")
+        a("export")
+        b("export")
+        agree("renumbered")
+        undos = 0
+        while query(data, "select 1 from operations"):
+            (a if undos % 2 else b)("undo")
+            undos += 1
+            agree(f"undo {undos}")
+            assert undos < 50
+        check(f"turns, {first} first: rows left", query(data, "select uuid from tasks"), [])
+        print(f"turns, {first} first: {undos} undos, schema {query(data, 'select major, minor from version')}")
+
+
+def iterative(exe):
+    """A Task that only 3.6 writes keeps its ID and its values, and `done` leaves it alone."""
+    data = Path(tempfile.mkdtemp())
+    task(data, "add", "water", "due:tomorrow", "iter:weekly", "iter_type:fixed")
+
+    def exported(export):
+        tasks = json.loads(export.stdout)
+        for one in tasks:
+            one.pop("urgency", None)
+        return tasks
+
+    theirs = exported(task(data, "rc.gc=0", "export"))
+    check("iterative: status", [one["status"] for one in theirs], ["iterative"])
+    check("iterative: export", exported(run(exe, data, "export")), theirs)
+    check("iterative: done is refused", run(exe, data, "1", "done").returncode, 1)
+    check("iterative: left alone", exported(task(data, "rc.gc=0", "export")), theirs)
 
 
 def main():
     out = Path(sys.argv[1])
-    for case in json.loads((TESTS / "cases.json").read_text(encoding="utf-8")):
-        run_case(case, out)
+    exe = os.path.abspath(sys.argv[sys.argv.index("--exe") + 1]) if "--exe" in sys.argv else None
+    cases = json.loads((TESTS / "cases.json").read_text(encoding="utf-8"))
+    version = subprocess.run(["task", "--version"], capture_output=True, text=True).stdout.strip()
+    print(f"official task {version}")
+    if exe and not (out / cases[0]["name"]).exists():
+        write_results(exe, cases, out)
+    for case in cases:
+        # Where the versions of the official task differ, task.exe does as one of them.
+        if version.startswith(case.get("official", "")):
+            run_case(case, out)
+    if exe:
+        take_turns(exe)
+        if version.startswith("3.6."):
+            iterative(exe)
     if failures:
         sys.exit(f"{len(failures)} failures")
     print("passed")

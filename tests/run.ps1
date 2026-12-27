@@ -99,6 +99,8 @@ Clear-Host
 $shell = (Get-Process -Id $PID).Path
 Start-Process $shell "-NoProfile -ExecutionPolicy Bypass -File `"$Out/console.ps1`"" -Wait
 $shown = if (Test-Path $screen) { [IO.File]::ReadAllText($screen) } else { '' }
+# A wide character takes two cells, which may both read as it.
+$shown = $shown -replace '([^\x00-\x7F])\1', '$1'
 Assert ($shown.Contains("`"description`":`"$korean`"")) "the console shows: $($shown.Trim())"
 
 Write-Host '== ~ is USERPROFILE'

@@ -190,7 +190,7 @@ def write_results(exe, cases, out):
         if case.get("fixture"):
             fixture_copy(data)
         start = int(time.time())
-        codes = [run(exe, data, "rc.confirmation=off", *[expand(data, a) for a in step]).returncode
+        codes = [run(exe, data, "rc.confirmation=off", "rc.bulk=0", *[expand(data, a) for a in step]).returncode
                  for step in case["steps"]]
         export = run(exe, data, "export")
         (data / "export.json").write_text(export.stdout, encoding="utf-8")
@@ -208,7 +208,7 @@ def take_turns(exe):
             return done.stdout
 
         def ours(*args):
-            done = run(exe, data, "rc.confirmation=off", *args)
+            done = run(exe, data, "rc.confirmation=off", "rc.bulk=0", *args)
             assert done.returncode == 0, f"{first} first: task.exe {args}: {done.stderr}"
             return done.stdout
 

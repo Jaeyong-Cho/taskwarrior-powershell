@@ -33,6 +33,9 @@ foreach ($tasks in 1, 2000) {
     }
     Measure-Task "export of $tasks" @('export')
     Measure-Task "export of $tasks with rc.gc=0" @('rc.gc=0', 'export')
+    Measure-Task "filtered $tasks with rc.gc=0" @('rc.gc=0', '(project:measured +tag -BLOCKED)', 'export')
+    Measure-Task "searched $tasks with rc.gc=0" @('rc.gc=0', 'rc.regex=0', 'rc.search.case.sensitive=0', 'description.contains:number 1', 'export')
+    Measure-Task "filtered $tasks" @('+tag', 'export')
 }
 Measure-Task 'add to 2000' @('add', 'one more')
 exit 0

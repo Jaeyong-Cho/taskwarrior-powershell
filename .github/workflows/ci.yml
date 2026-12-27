@@ -99,7 +99,7 @@ jobs:
           if-no-files-found: error
 
   # The official program runs the same commands, compares, undoes what was written on Windows,
-  # and takes turns with this program on one database.
+  # takes turns with this program on one database, and selects with the same filters.
   official:
     needs: cases
     strategy:
@@ -126,6 +126,7 @@ jobs:
           name: task-linux
           path: bin
       - run: chmod +x bin/task && python3 tests/official.py out --exe bin/task
+      - run: python3 tests/filters.py bin/task
 
   publish:
     if: github.ref == 'refs/heads/release'

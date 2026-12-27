@@ -152,8 +152,15 @@ fn an_unsupported_form_is_refused_before_anything_is_written() {
         &["add", "x", "/a/b/"],
         &["1", "modify", "/a/b/"],
         &["done"],
-        &["+tag", "done"],
-        &["project:x", "export"],
+        &["urgency > 5", "done"],
+        &["not +x", "delete"],
+        &["0", "delete"],
+        &["description.contains:due", "done"],
+        &["", "delete"],
+        &["+DUE", "export"],
+        &["1", "modify", "-a-b"],
+        &["1", "modify", "-a:b"],
+        &["+x", "modify", "deadbeef"],
         &["1"],
         &["undo", "now"],
         &["1", "modify", "uuid:x"],
@@ -225,6 +232,90 @@ fn redirected_input_answers_no() {
     }
     home.ok(&["rc.confirmation=0", "1", "delete"]);
     assert_eq!(home.tasks()["a"]["status"], "deleted");
+}
+
+/// The descriptions of the Tasks that the arguments select.
+fn selected(home: &Home, filter: &[&str]) -> Vec<String> {
+    let mut found: Vec<String> = home
+        .export(filter)
+        .iter()
+        .map(|task| task["description"].as_str().unwrap().into())
+        .collect();
+    found.sort();
+    found
+}
+
+#[test]
+fn a_filter_means_the_same_in_one_argument_or_several() {
+    let home = Home::new();
+    home.ok(&["add", "a", "project:home", "+errand"]);
+    home.ok(&["add", "b", "project:homework"]);
+    home.ok(&["add", "c", "project:work", "+errand"]);
+    for filter in [
+        &["(project:home or +errand)"][..],
+        &["(project:home", "or", "+errand)"],
+        &["(", "project:home", "or", "+errand", ")"],
+    ] {
+        assert_eq!(selected(&home, filter), ["a", "b", "c"], "{filter:?}");
+    }
+    assert_eq!(selected(&home, &["project:home", "+errand"]), ["a"]);
+    assert_eq!(selected(&home, &["1", "or", "project.is:work"]), ["a", "c"]);
+    assert_eq!(selected(&home, &["!(+errand)"]), ["b"]);
+}
+
+#[test]
+fn one_argument_that_starts_as_the_description_is_all_text() {
+    let home = Home::new();
+    let text = "say \"hi\" (or) +not 한글 a.c";
+    home.ok(&["add", "--", text]);
+    home.ok(&["add", "say hi, abc"]);
+    let term = format!("description.contains:{}", "SAY \"HI\" (OR) +NOT 한글 a.c");
+    let found = selected(&home, &["rc.regex=0", "rc.search.case.sensitive=0", &term]);
+    assert_eq!(found, [text]);
+    assert_eq!(selected(&home, &["description.contains:a.c"]).len(), 2);
+}
+
+#[test]
+fn blocking_and_blocked_count_open_tasks_only() {
+    let home = Home::new();
+    home.ok(&["add", "blocker"]);
+    home.ok(&["add", "blocked", "depends:1"]);
+    assert_eq!(selected(&home, &["+BLOCKING"]), ["blocker"]);
+    assert_eq!(selected(&home, &["+BLOCKED"]), ["blocked"]);
+    home.ok(&["+BLOCKING", "done"]);
+    assert!(selected(&home, &["+BLOCKING"]).is_empty());
+    assert_eq!(selected(&home, &["status:completed"]), ["blocker"]);
+}
+
+#[test]
+fn several_tasks_are_asked_about_as_the_official_program_asks() {
+    let home = Home::new();
+    for name in ["a", "b", "c"] {
+        home.ok(&["add", name, "+x"]);
+    }
+    // Three or more are asked about, whatever rc.confirmation says.
+    let before = home.contents();
+    let said = home.run(&["rc.confirmation=off", "+x", "modify", "+y"]);
+    assert_eq!(said.code, 1);
+    assert!(said.error.contains("rc.bulk=0"), "{}", said.error);
+    assert_eq!(home.contents(), before);
+    home.ok(&["rc.bulk=0", "+x", "modify", "+y"]);
+    // Two are not, and a delete of them is, unless confirmation is off.
+    home.ok(&["1,2", "modify", "+z"]);
+    assert_eq!(home.run(&["1,2", "delete"]).code, 1);
+    home.ok(&["rc.confirmation=off", "1,2", "delete"]);
+}
+
+#[test]
+fn an_active_context_stops_the_commands_it_would_narrow() {
+    let home = Home::new();
+    fs::write(home.path("taskrc"), "context=w\ncontext.w.read=project:w\n").unwrap();
+    home.ok(&["add", "a", "+x"]);
+    let said = home.run(&["+x", "done"]);
+    assert_eq!(said.code, 2);
+    assert!(said.error.contains("Context"), "{}", said.error);
+    home.ok(&["+x", "modify", "+y"]);
+    home.ok(&["rc.context=", "+x", "done"]);
 }
 
 #[test]

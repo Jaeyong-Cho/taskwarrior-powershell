@@ -184,6 +184,13 @@ pub fn parse(
     })
 }
 
+/// Whether `modify` could mean `word` as a tag or as text: it starts with `-` and a letter, and
+/// is no tag name. Taken as text, it would replace the description.
+pub fn is_doubtful_removal(word: &str) -> bool {
+    let letter = |rest: &str| rest.starts_with(char::is_alphabetic);
+    word.strip_prefix('-').is_some_and(letter) && tag(word).is_none()
+}
+
 /// `+name` or `-name`, and whether it adds the tag.
 fn tag(word: &str) -> Option<(&str, bool)> {
     let (add, name) = match word.split_at_checked(1)? {
@@ -195,6 +202,38 @@ fn tag(word: &str) -> Option<(&str, bool)> {
     let first = characters.next()?;
     let rest = |c: char| !c.is_whitespace() && !"+-*/()<>^!%=~:".contains(c);
     ((first.is_alphabetic() || first == '_') && characters.all(rest)).then_some((name, add))
+}
+
+/// The attribute, or user defined one, that `written` is or alone starts.
+pub fn attribute_name<'a>(written: &str, config: &'a Config) -> Option<&'a str> {
+    let names = || {
+        ATTRIBUTES
+            .into_iter()
+            .chain(config.udas().filter(|uda| *uda != "priority"))
+    };
+    let mut found: Vec<&str> = names().filter(|name| *name == written).collect();
+    if found.is_empty() && written.len() >= 2 {
+        found = names().filter(|name| name.starts_with(written)).collect();
+    }
+    let [found] = found[..] else { return None };
+    Some(found)
+}
+
+/// Whether the official program would read `word` as a value it looks up, not as text.
+pub fn is_reference(word: &str, config: &Config) -> bool {
+    let attribute = |name: &str| ATTRIBUTES.contains(&name) || config.udas().any(|uda| uda == name);
+    match word.split_once('.') {
+        None => attribute(word),
+        Some((first, _)) => {
+            attribute(first)
+                || ["annotations", "rc", "tw", "context", "system"].contains(&first)
+                || Target::parse(first).is_some()
+        }
+    }
+}
+
+pub fn is_virtual(name: &str) -> bool {
+    VIRTUAL_TAGS.contains(&name)
 }
 
 /// `name:value`, when `name` is an attribute or the start of one.
@@ -224,16 +263,9 @@ fn attribute(word: &str, config: &Config, now: DateTime<Local>) -> Result<Option
         return Ok(None);
     }
 
-    let names = || {
-        ATTRIBUTES
-            .into_iter()
-            .chain(config.udas().filter(|uda| *uda != "priority"))
+    let Some(found) = attribute_name(written, config) else {
+        return Ok(None);
     };
-    let mut found: Vec<&str> = names().filter(|name| *name == written).collect();
-    if found.is_empty() && written.len() >= 2 {
-        found = names().filter(|name| name.starts_with(written)).collect();
-    }
-    let [found] = found[..] else { return Ok(None) };
 
     let supported = ["depends", "priority", "project"]
         .into_iter()

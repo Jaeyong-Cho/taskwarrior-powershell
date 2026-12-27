@@ -9,10 +9,15 @@ use taskchampion::storage::AccessMode;
 use crate::Outcome;
 use crate::config::Config;
 use crate::error::Result;
-use crate::modification::{DATE_ATTRIBUTES, Target};
+use crate::filter::Filter;
+use crate::modification::DATE_ATTRIBUTES;
 use crate::store::{self, Database, Map, Tasks};
 
-pub async fn export(config: &Config, targets: &[Target], out: &mut dyn Write) -> Result<Outcome> {
+pub async fn export(
+    config: &Config,
+    filter: Option<&Filter>,
+    out: &mut dyn Write,
+) -> Result<Outcome> {
     let tasks = if config.gc() {
         collect(&mut store::open(config, AccessMode::ReadWrite).await?).await?
     } else {
@@ -25,10 +30,9 @@ pub async fn export(config: &Config, targets: &[Target], out: &mut dyn Write) ->
             Tasks::default()
         }
     };
-    let mut uuids = if targets.is_empty() {
-        tasks.all.keys().copied().collect()
-    } else {
-        tasks.resolve(targets)
+    let mut uuids = match filter {
+        Some(filter) => filter.select(&tasks),
+        None => tasks.all.keys().copied().collect(),
     };
     uuids.sort_by_key(|&uuid| (tasks.id(uuid).unwrap_or(0), uuid));
 

@@ -34,6 +34,12 @@ pub fn is_open(task: &Map) -> bool {
     )
 }
 
+/// The Tasks that a Task depends on.
+pub fn dependencies(task: &Map) -> impl Iterator<Item = Uuid> {
+    task.keys()
+        .filter_map(|key| Uuid::parse_str(key.strip_prefix("dep_")?).ok())
+}
+
 /// The Tasks as they were read, with the changes made since.
 #[derive(Default)]
 pub struct Tasks {

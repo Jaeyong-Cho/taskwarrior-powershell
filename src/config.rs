@@ -55,6 +55,39 @@ impl Config {
         self.flag("confirmation", true)
     }
 
+    /// How many Tasks a command changes before it asks about each, whatever `confirmation`
+    /// says. 0 is any number.
+    pub fn bulk(&self) -> usize {
+        self.get("bulk")
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(3)
+    }
+
+    /// Whether a search reads its text as a regular expression.
+    pub fn regex(&self) -> bool {
+        self.flag("regex", true)
+    }
+
+    pub fn case_sensitive(&self) -> bool {
+        self.flag("search.case.sensitive", true)
+    }
+
+    /// The name of the active Context, when it narrows what a command is given.
+    pub fn context(&self) -> Option<&str> {
+        let name = self.get("context").filter(|name| !name.is_empty())?;
+        let defined = |key: String| self.get(&key).is_some_and(|value| !value.is_empty());
+        (defined(format!("context.{name}.read")) || defined(format!("context.{name}")))
+            .then_some(name)
+    }
+
+    /// The names of the aliases and reports that the settings add.
+    pub fn command_names(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().filter_map(|key| {
+            key.strip_prefix("alias.")
+                .or_else(|| key.strip_prefix("report.")?.strip_suffix(".columns"))
+        })
+    }
+
     /// Whether `export` may renumber the IDs and delete the Tasks whose `until` has passed.
     pub fn gc(&self) -> bool {
         self.flag("gc", true)

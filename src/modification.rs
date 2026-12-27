@@ -232,6 +232,10 @@ pub fn is_reference(word: &str, config: &Config) -> bool {
     }
 }
 
+pub fn is_attribute(name: &str) -> bool {
+    ATTRIBUTES.contains(&name)
+}
+
 pub fn is_virtual(name: &str) -> bool {
     VIRTUAL_TAGS.contains(&name)
 }

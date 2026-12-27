@@ -10,6 +10,7 @@ use taskchampion::storage::AccessMode;
 use crate::Outcome;
 use crate::cli::Action;
 use crate::config::Config;
+use crate::context;
 use crate::error::{Result, fail};
 use crate::filter::Filter;
 use crate::modification::{Change, Dependency, Modification, Target};
@@ -18,6 +19,7 @@ use crate::store::{self, Map, Tasks, dependencies, is_open};
 pub async fn add(
     config: &Config,
     modification: Modification,
+    by_context: bool,
     out: &mut dyn Write,
 ) -> Result<Outcome> {
     let mut database = store::open(config, AccessMode::ReadWrite).await?;
@@ -38,6 +40,9 @@ pub async fn add(
         let id = database.working_set().await?.by_uuid(uuid);
         let label = id.map_or_else(|| uuid.to_string()[..8].into(), |id| id.to_string());
         writeln!(out, "Created task {label}.")?;
+    }
+    if by_context {
+        context::announce(config);
     }
     Ok(Outcome::Done)
 }

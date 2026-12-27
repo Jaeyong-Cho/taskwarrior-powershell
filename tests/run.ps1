@@ -32,6 +32,10 @@ function Invoke-Exe([string[]]$Arguments) {
     @{ Code = $process.ExitCode; Out = $output; Error = $errors.Result }
 }
 
+# The report of each case, which official.py compares. Only columns that do not count from now.
+$report = 'rc.gc=0', 'rc.defaultwidth=100', 'rc.detection=off', 'rc.report.next.labels=ID,UUID,Project,Tags,Description,U',
+    'rc.report.next.columns=id,uuid.short,project,tags,description,urgency.integer', 'limit:0', 'next'
+
 # {u:1} is the start of the uuid of the Task with ID 1, and {U:1} all of it.
 function Expand-Step($Step) {
     foreach ($argument in $Step) {
@@ -56,6 +60,7 @@ foreach ($case in $cases) {
         })
     $export = (Invoke-Exe 'export').Out
     [IO.File]::WriteAllText("$env:TASKDATA/export.json", $export, $utf8)
+    [IO.File]::WriteAllText("$env:TASKDATA/next.txt", (Invoke-Exe $report).Out, $utf8)
     [IO.File]::WriteAllText("$env:TASKDATA/result.json", "{`"start`":$start,`"codes`":[$($codes -join ',')]}", $utf8)
 }
 
@@ -119,6 +124,22 @@ $env:USERPROFILE = "$Out/profile"
 $null = & $Exe add x
 $env:USERPROFILE = $userProfile
 Assert (Test-Path "$Out/profile/.task/taskchampion.sqlite3") '~/.task was not under USERPROFILE'
+
+Write-Host '== context writes the taskrc'
+$env:TASKDATA = "$Out/context"
+$env:TASKRC = "$Out/context.rc"
+[IO.File]::WriteAllText($env:TASKRC, "# $korean`r`nurgency.age.max=10", $utf8)
+$null = & $Exe add $korean "project:$korean"
+$null = & $Exe add other
+$null = & $Exe rc.confirmation=off context define home "project:$korean"
+Assert ($LASTEXITCODE -eq 0) "context define exited $LASTEXITCODE"
+$null = & $Exe context home
+$written = [IO.File]::ReadAllText($env:TASKRC, $utf8)
+$expected = "# $korean`r`nurgency.age.max=10`r`ncontext.home.read=project:$korean`r`ncontext.home.write=project:$korean`r`ncontext=home`r`n"
+Assert ($written -ceq $expected) "the taskrc is: $written"
+$listed = (& $Exe rc.verbose=nothing rc.report.next.columns=description rc.report.next.labels=D next) -join '|'
+Assert ($listed -ceq $korean) "next in a Context lists: $listed"
+$env:TASKRC = "$Out/taskrc"
 
 Write-Host "PowerShell $($PSVersionTable.PSVersion)"
 if ($failures.Count) { throw "$($failures.Count) failures" }

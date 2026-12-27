@@ -306,16 +306,146 @@ fn several_tasks_are_asked_about_as_the_official_program_asks() {
     home.ok(&["rc.confirmation=off", "1,2", "delete"]);
 }
 
+/// The descriptions that `next` lists, in its order.
+fn next(home: &Home, arguments: &[&str]) -> Vec<String> {
+    let only = [
+        "rc.verbose=nothing",
+        "rc.report.next.columns=description",
+        "rc.report.next.labels=D",
+        "limit:0",
+        "next",
+    ];
+    let said = home.run(&[arguments, &only[..]].concat());
+    assert!(said.code < 2, "{arguments:?}: {}", said.error);
+    said.out.lines().map(|line| line.trim().into()).collect()
+}
+
 #[test]
-fn an_active_context_stops_the_commands_it_would_narrow() {
+fn next_lists_the_most_urgent_first_with_the_coefficients_of_the_settings() {
     let home = Home::new();
-    fs::write(home.path("taskrc"), "context=w\ncontext.w.read=project:w\n").unwrap();
-    home.ok(&["add", "a", "+x"]);
-    let said = home.run(&["+x", "done"]);
+    home.ok(&["add", "plain"]);
+    home.ok(&["add", "high", "priority:H"]);
+    home.ok(&["add", "blocked", "priority:H", "depends:1"]);
+    home.ok(&["add", "한글", "+next"]);
+    assert_eq!(next(&home, &[]), ["한글", "plain", "high", "blocked"]);
+    assert_eq!(home.tasks()["plain"]["urgency"], 8);
+    assert_eq!(home.tasks()["high"]["urgency"], 6);
+
+    let liked = "rc.urgency.user.keyword.pla.coefficient=20";
+    assert_eq!(next(&home, &[liked])[0], "plain");
+    assert_eq!(
+        next(&home, &["rc.report.next.sort=description+"]),
+        ["blocked", "high", "plain", "한글"]
+    );
+}
+
+#[test]
+fn next_is_the_default_command_and_lists_nothing_with_exit_1() {
+    let home = Home::new();
+    let said = home.run(&[]);
+    assert_eq!((said.code, said.out.as_str()), (1, ""));
+    assert_eq!(said.error, "No matches.\n");
+
+    home.ok(&["add", "한글 작업", "project:홈"]);
+    let out = home.ok(&[
+        "rc.report.next.columns=id,project,description",
+        "rc.report.next.labels=ID,P,D",
+    ]);
+    assert_eq!(
+        out,
+        "\nID P  D\n-- -- ---------\n 1 홈 한글 작업\n\n1 task\n"
+    );
+}
+
+#[test]
+fn an_unsupported_report_is_refused() {
+    let home = Home::new();
+    home.ok(&["add", "a"]);
+    for setting in [
+        "rc.report.next.columns=imask",
+        "rc.report.next.columns=description.truncated",
+        "rc.report.next.sort=recur+",
+        "rc.report.next.dateformat.x=1",
+        "rc.obfuscate=1",
+        "rc.urgency.user.tag.DUE.coefficient=1",
+    ] {
+        let said = home.run(&[setting, "rc.report.next.labels=A", "next"]);
+        assert_eq!((said.code, said.out.as_str()), (2, ""), "{setting}");
+    }
+}
+
+#[test]
+fn an_active_context_narrows_next_and_the_commands_and_fills_in_add() {
+    let home = Home::new();
+    home.ok(&["add", "outside"]);
+    home.ok(&["rc.confirmation=off", "context", "define", "w", "project:w"]);
+    home.ok(&["context", "w"]);
+    home.ok(&["add", "inside"]);
+    assert_eq!(home.tasks()["inside"]["project"], "w");
+    assert_eq!(next(&home, &[]), ["inside"]);
+    assert_eq!(next(&home, &["1"]), ["outside"]);
+    assert_eq!(home.export(&[]).len(), 2);
+
+    home.ok(&["project.none:", "modify", "+y"]);
+    let said = home.run(&["+y", "done"]);
+    assert_eq!(said.code, 1, "{}", said.out);
+    home.ok(&["1", "done"]);
+    home.ok(&["rc.context=", "description:inside", "done"]);
+}
+
+#[test]
+fn context_changes_only_its_own_lines_of_the_taskrc() {
+    let home = Home::new();
+    let kept = "\u{feff}# 설정\r\ninclude more\r\nreport.next.sort=id+ # by hand\r\ncontext=old # mine\r\n";
+    fs::write(home.path("taskrc"), kept).unwrap();
+    fs::write(home.path("more"), "context.old=+a or +b\n").unwrap();
+    let taskrc = || fs::read_to_string(home.path("taskrc")).unwrap();
+
+    let said = home.run(&["context", "define", "new", "+x"]);
+    assert_eq!(said.code, 2, "{}", said.out);
+    assert_eq!(taskrc(), kept);
+
+    home.ok(&[
+        "rc.confirmation=off",
+        "context",
+        "define",
+        "new",
+        "+x",
+        "project:a/b",
+    ]);
+    let added = "context.new.read=+x project:a\\/b\r\ncontext.new.write=+x project:a\\/b\r\n";
+    assert_eq!(taskrc(), format!("{kept}{added}"));
+    home.ok(&["context", "new"]);
+    assert_eq!(
+        taskrc(),
+        format!("{}{added}", kept.replace("old #", "new  #"))
+    );
+    assert!(
+        home.ok(&["context", "show"])
+            .contains("read filter: '+x project:a/b'")
+    );
+    assert!(home.ok(&["context", "list"]).contains("+a or +b"));
+    home.ok(&["rc.confirmation=off", "context", "delete", "new"]);
+    assert_eq!(taskrc(), kept.replace("context=old # mine\r\n", ""));
+}
+
+#[test]
+fn a_taskrc_that_is_asked_for_must_be_there() {
+    let home = Home::new();
+    fs::remove_file(home.path("taskrc")).unwrap();
+    let said = home.run(&["export"]);
     assert_eq!(said.code, 2);
-    assert!(said.error.contains("Context"), "{}", said.error);
-    home.ok(&["+x", "modify", "+y"]);
-    home.ok(&["rc.context=", "+x", "done"]);
+    assert_eq!(said.error, "Cannot proceed without rc file.\n");
+
+    let mut own = home.command(&["export"]);
+    own.env_remove("TASKRC").env_remove("XDG_CONFIG_HOME");
+    let said = Said::from(own.output().unwrap());
+    assert_eq!(
+        (said.code, said.out.as_str()),
+        (0, "[\n]\n"),
+        "{}",
+        said.error
+    );
 }
 
 #[test]

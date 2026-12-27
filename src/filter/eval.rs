@@ -1,50 +1,38 @@
 //! Which Tasks a filter selects.
 
-use std::collections::HashSet;
-
 use chrono::{DateTime, Local};
 use taskchampion::Uuid;
 
 use crate::modification::Target;
-use crate::store::{Map, Tasks, dependencies, is_open};
+use crate::store::{Graph, Map, Tasks};
 
 use super::{DateTest, Expr, Field, Filter, Order, Test, Virtual, unquote};
 
 /// One Task, and what is known of all of them.
-struct Task<'a> {
-    uuid: Uuid,
-    map: &'a Map,
-    id: Option<usize>,
-    now: i64,
-    blocked: &'a HashSet<Uuid>,
-    blocking: &'a HashSet<Uuid>,
+pub struct Task<'a> {
+    pub uuid: Uuid,
+    pub map: &'a Map,
+    pub id: Option<usize>,
+    pub now: i64,
+    pub graph: &'a Graph,
 }
 
 impl Filter {
     /// The Tasks that the filter selects, in no order.
     pub fn select(&self, tasks: &Tasks) -> Vec<Uuid> {
-        // A Task is blocked while it and one it depends on are both open.
-        let (mut blocked, mut blocking) = (HashSet::new(), HashSet::new());
-        for (&uuid, map) in tasks.all.iter().filter(|(_, map)| is_open(map)) {
-            for other in dependencies(map) {
-                if tasks.all.get(&other).is_some_and(is_open) {
-                    blocked.insert(uuid);
-                    blocking.insert(other);
-                }
-            }
-        }
+        let graph = tasks.graph();
+        let working_set_only = self.working_set_only();
         tasks
             .all
             .iter()
-            .filter(|&(&uuid, _)| !self.working_set_only || tasks.id(uuid).is_some())
+            .filter(|&(&uuid, _)| !working_set_only || tasks.id(uuid).is_some())
             .filter(|&(&uuid, map)| {
                 let task = Task {
                     uuid,
                     map,
                     id: tasks.id(uuid),
-                    now: self.now,
-                    blocked: &blocked,
-                    blocking: &blocking,
+                    now: self.now.timestamp(),
+                    graph: &graph,
                 };
                 task.matches(&self.expr)
             })
@@ -56,6 +44,7 @@ impl Filter {
 impl Task<'_> {
     fn matches(&self, expr: &Expr) -> bool {
         match expr {
+            Expr::All => true,
             Expr::And(a, b) => self.matches(a) && self.matches(b),
             Expr::Or(a, b) => self.matches(a) || self.matches(b),
             Expr::Xor(a, b) => self.matches(a) != self.matches(b),
@@ -73,7 +62,7 @@ impl Task<'_> {
         }
     }
 
-    fn time(&self, name: &str) -> Option<i64> {
+    pub fn time(&self, name: &str) -> Option<i64> {
         self.map.get(name)?.parse().ok().filter(|&time| time != 0)
     }
 
@@ -81,20 +70,20 @@ impl Task<'_> {
         self.map.get("status").map_or("pending", String::as_str)
     }
 
-    fn is_waiting(&self) -> bool {
+    pub fn is_waiting(&self) -> bool {
         ["pending", "iterative"].contains(&self.stored_status())
             && self.time("wait").is_some_and(|wait| wait > self.now)
     }
 
     /// Pending, or waiting, which is not stored.
-    fn status(&self) -> &str {
+    pub fn status(&self) -> &str {
         match self.stored_status() {
             "pending" if self.is_waiting() => "waiting",
             status => status,
         }
     }
 
-    fn is(&self, tag: Virtual) -> bool {
+    pub fn is(&self, tag: Virtual) -> bool {
         let has = |name: &str| self.map.contains_key(name);
         let any = |prefix: &str| self.map.keys().any(|key| key.starts_with(prefix));
         let pending =
@@ -105,9 +94,9 @@ impl Task<'_> {
             Virtual::Completed => self.stored_status() == "completed",
             Virtual::Deleted => self.stored_status() == "deleted",
             Virtual::Active => has("start"),
-            Virtual::Blocked => self.blocked.contains(&self.uuid),
-            Virtual::Blocking => self.blocking.contains(&self.uuid),
-            Virtual::Unblocked => !self.blocked.contains(&self.uuid),
+            Virtual::Blocked => self.graph.blocked.contains(&self.uuid),
+            Virtual::Blocking => self.graph.dependents.contains_key(&self.uuid),
+            Virtual::Unblocked => !self.graph.blocked.contains(&self.uuid),
             Virtual::Tagged => any("tag_"),
             Virtual::Annotated => any("annotation_"),
             Virtual::Overdue => {
@@ -116,7 +105,7 @@ impl Task<'_> {
             }
             Virtual::Ready => {
                 pending()
-                    && !self.blocked.contains(&self.uuid)
+                    && !self.graph.blocked.contains(&self.uuid)
                     && self.time("scheduled").is_none_or(|time| time < self.now)
             }
             Virtual::Scheduled => has("scheduled"),

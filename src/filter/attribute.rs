@@ -91,7 +91,7 @@ impl Parser<'_> {
             return Ok(match (modifier, order, time) {
                 ("", _, _) => test(DateTest::Day(time)),
                 ("not", _, _) => not(test(DateTest::Day(time))),
-                ("is", _, _) => test(DateTest::Is(time)),
+                ("is" | "equals", _, _) => test(DateTest::Is(time)),
                 ("none", _, _) => test(DateTest::Is(None)),
                 ("any", _, _) => not(test(DateTest::Is(None))),
                 (_, Some(order), Some(time)) => test(DateTest::Order(order, time)),
@@ -120,7 +120,7 @@ impl Parser<'_> {
         Ok(match modifier {
             "" => test(Test::Starts(value.into())),
             "not" => not(test(Test::Starts(value.into()))),
-            "is" => test(Test::Is(value.into())),
+            "is" | "equals" => test(Test::Is(value.into())),
             "none" => test(Test::Is(String::new())),
             "any" => not(test(Test::Is(String::new()))),
             "has" | "contains" => matching(value.into())?,
@@ -141,7 +141,7 @@ impl Parser<'_> {
                 }
                 if field == Field::Priority
                     && (!["H", "M", "L"].contains(&value)
-                        || self.config.get("uda.priority.values").is_some())
+                        || self.config.text("uda.priority.values") != "H,M,L,")
                 {
                     return fail(format!("{shown}: only H, M and L have an order."));
                 }

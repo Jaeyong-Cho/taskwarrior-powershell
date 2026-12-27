@@ -32,13 +32,13 @@ Show '--% %OS% "x y"'
 '--- the same through task.exe'
 $null = & $Exe add -- 'say "hi"' end
 (& $Exe export) -join ''
-'--- Korean that the shell captures, before and after it is told that the program writes UTF-8'
+'--- Korean that the shell captures, by the encoding it reads with'
 $korean = -join [char[]](0xD55C, 0xAE00)
 $env:TASKDATA = "$Data-korean"
 $null = & $Exe add $korean
-foreach ($encoding in $null, (New-Object Text.UTF8Encoding $false)) {
-    if ($encoding) { [Console]::OutputEncoding = $encoding } else { chcp 437 | Out-Null }
+foreach ($encoding in [Text.Encoding]::GetEncoding(949), (New-Object Text.UTF8Encoding $false)) {
+    [Console]::OutputEncoding = $encoding
     $said = ((& $Exe export) -join '' | ConvertFrom-Json).description
-    '{0}: captured as sent: {1}' -f [Console]::OutputEncoding.WebName, ($said -ceq $korean)
+    '{0}: captured as sent: {1}' -f $encoding.WebName, ($said -ceq $korean)
 }
 exit 0

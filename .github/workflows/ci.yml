@@ -1,0 +1,63 @@
+name: CI
+
+# To release: raise ModuleVersion in src/TaskwarriorPowerShell.psd1 on `develop`, then
+# `git push origin develop:release`.
+on:
+  push:
+    branches: [develop, release]
+  pull_request:
+  workflow_dispatch: # any branch, before it is merged
+
+permissions:
+  contents: read
+
+# A newer push replaces the run for the same branch or PR, except on `release`,
+# where a run may be half way through publishing.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/release' }}
+
+jobs:
+  tickets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the check reads the commit history
+      - run: scripts/ticket-gate.sh history
+      - if: github.ref == 'refs/heads/release'
+        run: scripts/release-check.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  test:
+    needs: tickets
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh] # Windows PowerShell 5.1 and PowerShell 7
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: Test-ModuleManifest src/TaskwarriorPowerShell.psd1
+
+  publish:
+    if: github.ref == 'refs/heads/release'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # release-check compares with develop
+      - run: |
+          version=$(scripts/release-check.sh)
+          cp -R src TaskwarriorPowerShell
+          zip -r TaskwarriorPowerShell.zip TaskwarriorPowerShell
+          gh release create "v$version" TaskwarriorPowerShell.zip --target "$GITHUB_SHA" --title "v$version" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

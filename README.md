@@ -77,18 +77,18 @@ When PowerShell captures or pipes output, such as `task export | ConvertFrom-Jso
 
 `tests/run.ps1 -Exe <task.exe> -Out <empty directory>` runs `tests/cases.json` on Windows. Then `python3 tests/official.py <directory> --exe <task built for this computer>`, where the official `task` is installed, runs the same cases through it and compares exports, database rows, IDs, operations and every step of undo. CI does the first from both PowerShells and the second on Linux. `tests/make-fixture.sh` remakes the database that the official program wrote.
 
-Median time of ten new processes on a CI runner, from a running shell, by `tests/startup.ps1`:
+Median time of ten new processes on a CI runner, from a running shell, by `tests/startup.ps1`, as the lowest and highest of three runs:
 
 | | Windows PowerShell 5.1 | PowerShell 7.6 |
 | --- | --- | --- |
-| Start only (a refused command) | 4.6 ms | 9.2 ms |
-| `export` of one Task | 6.6 ms | 14.1 ms |
-| `export` of one Task with `rc.gc=0` | 6.0 ms | 10.4 ms |
-| `export` of 2,000 Tasks | 82 ms | 123 ms |
-| `export` of 2,000 Tasks with `rc.gc=0` | 31 ms | 37 ms |
-| `add` to 2,000 Tasks | 18 ms | 25 ms |
+| Start only (a refused command) | 4 to 6 ms | 7 to 9 ms |
+| `export` of one Task | 6 to 9 ms | 10 to 14 ms |
+| `export` of one Task with `rc.gc=0` | 5 to 8 ms | 9 to 10 ms |
+| `export` of 2,000 Tasks | 40 to 122 ms | 123 to 125 ms |
+| `export` of 2,000 Tasks with `rc.gc=0` | 24 to 37 ms | 37 to 39 ms |
+| `add` to 2,000 Tasks | 16 to 24 ms | 25 to 28 ms |
 
-For one Task, starting the process is most of the time. For many, a plain `export` spends most of it renumbering the IDs, for which the library reads each Task with an ID on its own and then all Tasks, so a program that only reads should pass `rc.gc=0`. Single runs on shared runners differ by half as much again. The PowerShell version took 517 ms for one Task.
+For one Task, starting the process is most of the time. For many, a plain `export` also renumbers the IDs, for which the library reads each Task with an ID on its own and then all Tasks, so a program that only reads should pass `rc.gc=0`. Why renumbering cost so much less in one run is not known. The PowerShell version took 517 ms for one Task.
 
 ## First version
 

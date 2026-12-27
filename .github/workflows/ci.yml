@@ -87,6 +87,7 @@ jobs:
       - run: tests/run.ps1 -Exe bin/task.exe -Out out
       - run: tests/quoting.ps1 -Exe bin/task.exe -Data "$env:RUNNER_TEMP/quoting"
       - run: tests/startup.ps1 -Exe bin/task.exe -Out "$env:RUNNER_TEMP/startup"
+      - run: tests/install.ps1 -Exe bin/task.exe -Work "$env:RUNNER_TEMP/install"
       # A Windows that has no Visual C++ runtime must run it.
       - run: |
           $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$pwd/bin/task.exe"))

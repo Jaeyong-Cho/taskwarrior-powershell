@@ -1,6 +1,6 @@
 # taskwarrior-powershell
 
-A `task.exe` for Windows PowerShell users, written in Rust. It is a rewrite of a part of [Taskwarrior](https://taskwarrior.org), and not an official Taskwarrior project. Tasks can be filtered, changed, exported and listed in the `next` report, under a Context or not. There is no installer yet.
+A `task.exe` for Windows PowerShell users, written in Rust. It is a rewrite of a part of [Taskwarrior](https://taskwarrior.org), and not an official Taskwarrior project. Tasks can be filtered, changed, exported and listed in the `next` report, under a Context or not.
 
 ## Goals
 
@@ -8,9 +8,19 @@ A `task.exe` for Windows PowerShell users, written in Rust. It is a rewrite of a
 - It reads and writes the same `taskchampion.sqlite3` as Taskwarrior 3, through the same [TaskChampion](https://github.com/GothenburgBitFactory/taskchampion) library, so that Tasks can move to and from the official program.
 - [taskfactory](https://github.com/Jaeyong-Cho/taskfactory) can use it as the `task` of a Windows computer.
 
-## Use
+## Install
 
-Put `task-windows-x64.exe` from a release in a directory of `PATH` as `task.exe`. It needs nothing else.
+You need Windows on x64. Run this command in PowerShell, not as administrator:
+
+```powershell
+irm https://raw.githubusercontent.com/Jaeyong-Cho/taskwarrior-powershell/release/install.ps1 | iex
+```
+
+[`install.ps1`](install.ps1) puts the latest release in `%LOCALAPPDATA%\Programs\taskwarrior-powershell\task.exe`, checks it against its checksum, and adds that directory to your `PATH`. To update `task`, run the command again. To remove it, delete the directory and its entry in `PATH`. Your Tasks are in `%USERPROFILE%\.task` and stay.
+
+Or put `task-windows-x64.exe` from the [latest release](https://github.com/Jaeyong-Cho/taskwarrior-powershell/releases/latest) in a directory of `PATH` as `task.exe`. It needs nothing else. It is not signed, so Windows may warn about a copy that a browser downloaded.
+
+## Use
 
 ```powershell
 task add 'Write the report' project:work +draft due:friday
@@ -186,4 +196,4 @@ Left out: sync, recurrence, hooks, custom reports other than `next`, themes and 
 
 ## Licences
 
-`task.exe` contains TaskChampion, which is under the MIT licence, SQLite, which is in the public domain, and the libraries they use. A release carries their licence texts in `THIRD-PARTY-NOTICES.txt`, which `scripts/notices.py` writes. The crate `rrule` 0.14.0 carries no licence file, so it is named there with its licence, MIT or Apache 2.0, and its source.
+`task.exe` contains TaskChampion, which is under the MIT licence, SQLite, which is in the public domain, and the libraries they use. Parts of it follow the source of Taskwarrior, which is under the MIT licence. A release carries their licence texts in `THIRD-PARTY-NOTICES.txt`, which `scripts/notices.py` writes. The crate `rrule` 0.14.0 carries no licence file, so it is named there with its licence, MIT or Apache 2.0, and its source.

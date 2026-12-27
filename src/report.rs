@@ -52,8 +52,10 @@ pub fn parse(config: &Config, arguments: &[String], now: DateTime<Local>) -> Res
     }
 
     let list = |name: &str| -> Vec<&str> {
-        let value = config.text(name);
-        value.split(',').filter(|one| !one.is_empty()).collect()
+        match config.text(name) {
+            "" => Vec::new(),
+            value => value.split(',').collect(),
+        }
     };
     let (columns, labels) = (list("report.next.columns"), list("report.next.labels"));
     if columns.len() != labels.len() {
@@ -66,6 +68,7 @@ pub fn parse(config: &Config, arguments: &[String], now: DateTime<Local>) -> Res
         .collect::<Result<_>>()?;
     let order = list("report.next.sort")
         .into_iter()
+        .filter(|key| !key.is_empty())
         .map(|key| Key::new(config, key))
         .collect::<Result<_>>()?;
 

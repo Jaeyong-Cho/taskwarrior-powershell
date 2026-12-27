@@ -29,7 +29,7 @@ task undo
 
 It exits 0, or 1 when a Task was left as it was, or 2 on an error.
 
-The commands are `add`, `modify`, `start`, `stop`, `done`, `delete`, `annotate`, `denotate`, `undo`, `export`, `next` and `context`. Before the command comes a filter. `modify`, `start`, `stop`, `done`, `delete`, `annotate` and `denotate` need one. Without a command, `next` runs, or what `default.command` says. After a command that changes Tasks come words, `+tag`, `-tag`, and `project:`, `priority:`, `due:`, `scheduled:`, `wait:`, `until:` and `depends:`. After `--` everything is text.
+The commands are `add`, `modify`, `start`, `stop`, `done`, `delete`, `annotate`, `denotate`, `undo`, `export`, `next`, `context`, `_show` and `_uuids`. Before the command comes a filter. `modify`, `start`, `stop`, `done`, `delete`, `annotate` and `denotate` need one. Without a command, `next` runs, or what `default.command` says. After a command that changes Tasks come words, `+tag`, `-tag`, and `project:`, `priority:`, `due:`, `scheduled:`, `wait:`, `until:`, `entry:`, `start:`, `end:` and `depends:`. After `--` everything is text.
 
 A date is an ISO date or time, `now`, `today`, `tomorrow`, a weekday, `eom`, `eoy`, or an offset such as `3d` or `2w`. Other forms, and attributes that are not supported, are refused before anything is written.
 
@@ -58,6 +58,14 @@ While a Context is active, `next`, `done`, `delete`, `start`, `stop` and `denota
 The settings are the defaults of 3.6.0, then the taskrc, then `TASKDATA`, then the `rc.` arguments. The taskrc is `TASKRC`, else `~/.taskrc`, else `~/.config/task/taskrc`. Its `include` lines are read, from the current directory or beside the file; a missing theme is passed over, since there are no colours. `context.<name>.rc.<setting>` holds while that Context is active.
 
 Without a `~/.taskrc` of one's own, the defaults hold and nothing has to be set up. A taskrc that is named by `TASKRC` or `rc:` and is not there stops every command with `Cannot proceed without rc file.`, as the official program does when no one can answer.
+
+## For other programs
+
+`task export` prints the Tasks as JSON. `task _show` prints every setting that has a value as `name=value`, and `task <filter> _uuids` the UUIDs in order, one on a line. `_show` lists the settings that are used here and those of the taskrc, not the other defaults of the official program.
+
+[taskfactory](https://github.com/Jaeyong-Cho/taskfactory) runs `_show`, `next` with `rc.` arguments that give it rows of fixed width, `+BLOCKING _uuids`, `export` of the UUIDs on a page, and a search by `_uuids`. Each gets `rc.gc=0 rc.recurrence=0 rc.hooks=0`. These calls print what 3.6.0 prints, and change neither the database nor the taskrc; reading the database may leave its `-shm` file and an empty `-wal` file beside it, as the official program does. On a computer that has no taskrc and no database yet, they list nothing and make neither.
+
+Its tests of `src/refresh.rs` run with `task.exe` as `task` by `tests/taskfactory.sh`, on Linux in CI. One is left out, whose fixture imports a Task.
 
 ## Filters
 
@@ -152,7 +160,7 @@ When PowerShell captures or pipes output, such as `task export | ConvertFrom-Jso
 
 `cargo test --locked` runs the tests on Windows, Linux and macOS. `rust-toolchain.toml` names the version.
 
-`python3 tests/report.py <task built for this computer>` compares urgency, the `next` report and Contexts with the official `task`. `tests/run.ps1 -Exe <task.exe> -Out <empty directory>` runs `tests/cases.json` on Windows. Then `python3 tests/official.py <directory> --exe <task built for this computer>`, where the official `task` is installed, runs the same cases through it and compares exports, database rows, IDs, operations and every step of undo. CI does the first from both PowerShells and the second on Linux. `tests/make-fixture.sh` remakes the database that the official program wrote.
+`python3 tests/report.py <task built for this computer>` compares urgency, the `next` report, what taskfactory calls and Contexts with the official `task`. `tests/taskfactory.sh <taskfactory checkout> <task> <empty directory>` runs the tests of taskfactory. `tests/run.ps1 -Exe <task.exe> -Out <empty directory>` runs `tests/cases.json` on Windows. Then `python3 tests/official.py <directory> --exe <task built for this computer>`, where the official `task` is installed, runs the same cases through it and compares exports, database rows, IDs, operations and every step of undo. CI does the first from both PowerShells and the second on Linux. `tests/make-fixture.sh` remakes the database that the official program wrote.
 
 Median time of ten new processes on a CI runner, from a running shell, by `tests/startup.ps1`, as the lowest and highest of three runs:
 

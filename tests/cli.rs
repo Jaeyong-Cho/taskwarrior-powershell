@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use rusqlite::Connection;
@@ -145,7 +145,7 @@ fn an_unsupported_form_is_refused_before_anything_is_written() {
         &["add", "x", "due:1799074800"],
         &["add", "x", "recur:daily"],
         &["add", "x", "status:completed"],
-        &["add", "x", "entry:today"],
+        &["add", "x", "entry:"],
         &["add", "x", "description:y"],
         &["add", "x", "limit:1"],
         &["add", "x", "due.before:today"],
@@ -635,4 +635,98 @@ fn an_argument_that_is_not_unicode_is_refused() {
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
     assert!(!home.database().exists());
+}
+
+#[test]
+fn show_and_uuids_print_what_a_program_reads() {
+    let home = Home::new();
+    fs::write(home.path("taskrc"), "context=w\ncontext.w.read=+x\n").unwrap();
+    assert_eq!(home.ok(&["rc.gc=0", "_uuids"]), "\n");
+    home.ok(&["add", "a", "+x"]);
+    home.ok(&["add", "b"]);
+
+    let shown = home.ok(&["rc.context=", "_show"]);
+    let shown: Vec<&str> = shown.lines().collect();
+    for line in ["context=", "context.w.read=+x", "report.next.context=1"] {
+        assert!(shown.contains(&line), "{line}: {shown:?}");
+    }
+    let mut uuids: Vec<String> = home
+        .export(&[])
+        .iter()
+        .map(|task| task["uuid"].as_str().unwrap().into())
+        .collect();
+    uuids.sort();
+    // A Context does not narrow it.
+    assert_eq!(home.ok(&["_uuids"]), format!("{}\n", uuids.join("\n")));
+    assert_eq!(home.ok(&["+x", "_uuids"]).lines().count(), 1);
+}
+
+/// Every file under the directory, and what it holds.
+fn files(directory: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = BTreeMap::new();
+    for entry in fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(self::files(&path));
+        } else {
+            files.insert(path.clone(), fs::read(path).unwrap());
+        }
+    }
+    files
+}
+
+/// The calls of taskfactory, which passes these so that a read writes nothing.
+#[test]
+fn the_calls_of_taskfactory_change_no_file() {
+    let home = Home::new();
+    home.ok(&["add", "expired", "until:2020-01-01"]);
+    home.ok(&["add", "finished"]);
+    home.ok(&["add", "한글", "project:홈", "+집", "depends:2"]);
+    home.ok(&["2", "done"]);
+    let calls: [&[&str]; 6] = [
+        &["_show"],
+        &[
+            "rc.report.next.columns=uuid",
+            "rc.report.next.labels=U",
+            "limit:0",
+            "next",
+        ],
+        &["rc.report.next.filter=status:completed", "limit:0", "next"],
+        &["+BLOCKING", "_uuids"],
+        &["rc.regex=0", "description.contains:한", "_uuids"],
+        &["export"],
+    ];
+    let before = files(home.0.path());
+    for call in calls {
+        let read = ["rc.gc=0", "rc.recurrence=0", "rc.hooks=0"];
+        home.ok(&[&read[..], call].concat());
+        let mut after = files(home.0.path());
+        // What SQLite makes to read a write-ahead log, as under the official program. The log
+        // holds nothing.
+        after.retain(|path, bytes| {
+            let name = path.to_string_lossy();
+            !(name.ends_with("-shm") || name.ends_with("-wal") && bytes.is_empty())
+        });
+        assert!(after == before, "{call:?}");
+    }
+}
+
+/// What a Windows user has who has only installed an app that reads Tasks.
+#[test]
+fn without_a_taskrc_or_a_database_the_reads_are_empty_and_make_neither() {
+    let home = Home::new();
+    fs::remove_file(home.path("taskrc")).unwrap();
+    let run = |arguments: &[&str]| {
+        let mut command = home.command(&[&["rc.gc=0"], arguments].concat());
+        command.env_remove("TASKRC").env_remove("XDG_CONFIG_HOME");
+        Said::from(command.output().unwrap())
+    };
+    assert_eq!(run(&["_show"]).code, 0);
+    assert_eq!(run(&["_uuids"]).out, "\n");
+    let listed = run(&["rc.verbose=nothing", "next"]);
+    assert_eq!(
+        (listed.code, listed.out.as_str(), listed.error.as_str()),
+        (1, "", "")
+    );
+    assert!(files(home.0.path()).is_empty());
 }

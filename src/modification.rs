@@ -36,7 +36,8 @@ const ATTRIBUTES: [&str; 25] = [
 ];
 
 /// The attributes that hold a date and can be set.
-pub const DATE_ATTRIBUTES: [&str; 4] = ["due", "scheduled", "wait", "until"];
+pub const DATE_ATTRIBUTES: [&str; 7] =
+    ["due", "scheduled", "wait", "until", "entry", "start", "end"];
 
 const VIRTUAL_TAGS: [&str; 33] = [
     "ACTIVE",
@@ -286,6 +287,9 @@ fn attribute(word: &str, config: &Config, now: DateTime<Local>) -> Result<Option
         return Ok(Some(depends(value)));
     }
     let value = if value.is_empty() {
+        if name == "entry" {
+            return fail("A task must have an entry date.");
+        }
         None
     } else if DATE_ATTRIBUTES.contains(&name) {
         let Some(time) = date::parse(value, now) else {

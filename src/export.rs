@@ -1,4 +1,5 @@
-//! `export`: the Tasks as a JSON array, one Task per line.
+//! What other programs read: `export`, the Tasks as a JSON array, one Task per line, and `_show`
+//! and `_uuids`.
 
 use std::io::Write;
 
@@ -38,6 +39,31 @@ pub async fn export(
     Ok(Outcome::Done)
 }
 
+/// Every setting that has a value, `name=value` on a line.
+pub fn show(config: &Config, out: &mut dyn Write) -> Result<Outcome> {
+    for name in config.names().into_iter().filter(|&name| name != "rc") {
+        writeln!(out, "{name}={}", config.text(name))?;
+    }
+    Ok(Outcome::Done)
+}
+
+/// The UUIDs in order, one on a line. An empty line when there are none.
+pub async fn uuids(
+    config: &Config,
+    filter: Option<&Filter>,
+    out: &mut dyn Write,
+) -> Result<Outcome> {
+    let tasks = store::read(config).await?;
+    let mut uuids = match filter {
+        Some(filter) => filter.select(&tasks),
+        None => tasks.all.keys().copied().collect(),
+    };
+    uuids.sort_unstable();
+    let uuids: Vec<String> = uuids.iter().map(Uuid::to_string).collect();
+    writeln!(out, "{}", uuids.join("\n"))?;
+    Ok(Outcome::Done)
+}
+
 fn line(uuid: Uuid, task: &Map, id: usize, urgency: f32) -> String {
     let mut task = task.clone();
     task.insert("uuid".into(), uuid.to_string());
@@ -57,10 +83,7 @@ fn line(uuid: Uuid, task: &Map, id: usize, urgency: f32) -> String {
         } else if let Some(other) = key.strip_prefix("dep_") {
             depends.push(json(other));
         } else if key != "tags" && key != "depends" && !value.is_empty() {
-            let date = DATE_ATTRIBUTES
-                .into_iter()
-                .chain(["end", "entry", "modified", "start"])
-                .any(|name| name == key);
+            let date = DATE_ATTRIBUTES.contains(&key.as_str()) || key == "modified";
             let value = if date {
                 json(&iso(value))
             } else if ["imask", "iter_count"].contains(&key.as_str())

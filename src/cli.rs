@@ -11,9 +11,9 @@ use crate::filter::Filter;
 use crate::modification::{self, Modification, Target};
 use crate::report::{self, Report};
 
-const COMMANDS: [&str; 12] = [
+const COMMANDS: [&str; 14] = [
     "add", "modify", "start", "stop", "done", "delete", "annotate", "denotate", "undo", "export",
-    "next", "context",
+    "next", "context", "_show", "_uuids",
 ];
 
 /// What a command does to each Task it is given.
@@ -42,6 +42,10 @@ pub enum Command {
     },
     Next(Report),
     Context(context::Command),
+    /// The settings, for a program to read.
+    Show,
+    /// The UUIDs that the filter selects, or of every Task, for a program to read.
+    Uuids(Option<Filter>),
     Undo,
     /// Every Task when there is no filter.
     Export(Option<Filter>),
@@ -152,6 +156,18 @@ pub fn parse(line: Line, config: &Config, now: DateTime<Local>) -> Result<Comman
         "next" => {
             filter.append(&mut words);
             return Ok(Command::Next(report::parse(config, &filter, now)?));
+        }
+        "_show" => {
+            if !filter.is_empty() || !words.is_empty() {
+                return fail("_show takes no arguments.");
+            }
+            return Ok(Command::Show);
+        }
+        "_uuids" => {
+            filter.append(&mut words);
+            let filter = Filter::parse(&filter, config, now)?;
+            refuse_limit(filter.as_ref())?;
+            return Ok(Command::Uuids(filter));
         }
         "export" => {
             if !words.is_empty() {

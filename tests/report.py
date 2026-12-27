@@ -179,6 +179,7 @@ def main():
     if tables:
         compare_tables(taskrc, both)
 
+    compare_calls(taskrc, both)
     compare_contexts(home, data, both, tables)
 
     if failures:
@@ -204,6 +205,43 @@ def compare_tables(taskrc, both):
     both("padded", taskrc, "rc.row.padding=2", "rc.indent.report=3", "rc.column.padding=3",
          "rc.print.empty.columns=1", "rc.defaultwidth=200", "limit:20", "next")
     both("nothing to list", taskrc, "project:none", "next")
+
+
+# How taskfactory asks for its rows, which it cuts apart at byte offsets: src/refresh.rs there.
+SUMMARY = [
+    "rc.verbose=nothing", "rc.context=", "rc.color=off", "rc.detection=off", "rc.defaultwidth=0",
+    "rc.print.empty.columns=1", "rc.column.padding=1", "rc.row.padding=0", "rc.indent.report=0",
+    "rc.report.next.columns=uuid,status,entry.epoch,start.epoch,end.epoch,tags.count,tags,project",
+    "rc.report.next.labels=UUID                                ,STATUS   ,ENTRY     ,"
+    "START     ,END       ,COUNT,TAGS,PROJECT",
+]
+
+
+def compare_calls(taskrc, both):
+    """The other calls of taskfactory, each with what keeps it from writing."""
+    read = ["rc.recurrence=0"]
+    for filter_ in ([], ["(project:work or +errand)"]):
+        listed = both(f"summaries {filter_}", taskrc, *read, *SUMMARY, *filter_, "limit:0", "next")
+        assert len(listed.splitlines()) > 30, listed
+        both(f"completed summaries {filter_}", taskrc, *read, *SUMMARY, "rc.report.next.filter=status:completed",
+             *filter_, "limit:0", "next", normal=lambda out: sorted(out.splitlines()))
+    both("nothing to summarize", taskrc, *read, *SUMMARY, "project:none", "limit:0", "next")
+    uuids = both("+BLOCKING _uuids", taskrc, *read, "+BLOCKING", "_uuids").split()
+    both("_uuids of all", taskrc, *read, "_uuids")
+    both("_uuids of none", taskrc, *read, "project:none", "_uuids")
+    for text in ("REPORT", "보고서", "report 작성", "둘째 줄", " or ", "say \"hi", "(urg", "k\\s", "no such text"):
+        both(f"search {text!r}", taskrc, *read, "rc.regex=0", "rc.search.case.sensitive=0",
+             f"description.contains:{text}", "_uuids")
+
+    def exported(out):
+        tasks = json.loads(out)
+        # task.exe exports user defined attributes as strings.
+        for task in tasks:
+            for key in ("urgency", "estimate", "ticket", "reviewed"):
+                task.pop(key, None)
+        return tasks
+
+    both("export of a page", taskrc, *read, *uuids[:50], "export", normal=exported)
 
 
 def compare_urgency(name, data, taskrc):
@@ -258,6 +296,10 @@ def compare_contexts(home, data, both, tables):
 
         only = ["rc.verbose=nothing", "rc.report.next.columns=uuid", "rc.report.next.labels=UUID"]
         read(*only, "limit:0", "next")
+        # What taskfactory takes of `_show`.
+        shown = [run(program, data, rc, "rc.gc=0", "_show")[1].splitlines() for program, rc in ((EXE, mine), ("task", theirs))]
+        relevant = [[s for s in out if s.startswith(("context", "report.next.context="))] for out in shown]
+        check(f"context {name}: _show", relevant[0], relevant[1])
         read(*only, "limit:0", "+later", "next")
         read(*only, "limit:0", "1-30", "next")
         read(*only, "rc.report.next.context=0", "limit:0", "next")

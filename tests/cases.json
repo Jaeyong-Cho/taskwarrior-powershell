@@ -191,5 +191,16 @@
     ["project:nowhere", "done"],
     ["undo"],
     ["status:deleted", "modify", "+gone"]
+  ]},
+  {"name": "dates-set-by-hand", "steps": [
+    ["add", "entry:2027-01-01T08:00", "dated"],
+    ["1", "modify", "start:2027-01-02T09:00"],
+    ["add", "end:2027-01-03", "start:2027-01-02", "pending with an end"],
+    ["add", "finished"],
+    ["3", "done", "end:2027-01-02T11:30"],
+    ["add", "gone"],
+    ["4", "delete", "end:2027-01-02T11:30", "entry:2027-01-01"],
+    ["1", "modify", "start:", "end:2027-01-05"],
+    ["1", "modify", "start:"]
   ]}
 ]

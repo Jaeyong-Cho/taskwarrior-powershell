@@ -86,6 +86,8 @@ fn run(out: &mut dyn Write) -> Result<Outcome> {
             Command::Next(report) => report::next(&config, report, out).await,
             Command::Context(command) => context::run(&config, command, now, out).await,
             Command::Undo => undo::undo(&config, out).await,
+            Command::Show => export::show(&config, out),
+            Command::Uuids(filter) => export::uuids(&config, filter.as_ref(), out).await,
             Command::Export(filter) => export::export(&config, filter.as_ref(), out).await,
         }
     })

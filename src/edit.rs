@@ -100,6 +100,18 @@ pub async fn edit(
             }
         };
         apply(&tasks, uuid, &mut task, &modification.changes)?;
+        let pending = |task: &Map| task.get("status").is_some_and(|status| status == "pending");
+        let ended = |task: &Map| task.contains_key("end");
+        if matches!(action, Action::Modify)
+            && pending(old)
+            && pending(&task)
+            && !ended(old)
+            && ended(&task)
+        {
+            return fail(format!(
+                "Could not modify task {label}. You cannot set an end date on a pending task."
+            ));
+        }
         if !modification.text.is_empty() && !matches!(action, Action::Modify) {
             annotate(&mut task, &modification.text, time);
         }

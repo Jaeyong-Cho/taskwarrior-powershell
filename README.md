@@ -168,7 +168,7 @@ When PowerShell captures or pipes output, such as `task export | ConvertFrom-Jso
 
 ## Development
 
-`cargo test --locked` runs the tests on Windows, Linux and macOS. `rust-toolchain.toml` names the version.
+`cargo test --locked` runs the tests, on Windows, Linux or macOS. CI runs them on Windows and Linux. `rust-toolchain.toml` names the version.
 
 `python3 tests/report.py <task built for this computer>` compares urgency, the `next` report, what taskfactory calls and Contexts with the official `task`. `tests/taskfactory.sh <taskfactory checkout> <task> <empty directory>` runs the tests of taskfactory. `tests/run.ps1 -Exe <task.exe> -Out <empty directory>` runs `tests/cases.json` on Windows. Then `python3 tests/official.py <directory> --exe <task built for this computer>`, where the official `task` is installed, runs the same cases through it and compares exports, database rows, IDs, operations and every step of undo. CI does the first from both PowerShells and the second on Linux. `tests/make-fixture.sh` remakes the database that the official program wrote.
 

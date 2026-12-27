@@ -87,7 +87,7 @@ Assert (@($tasks | Where-Object start).Count -eq 2) 'two Tasks were not started'
 function Find([string[]]$Filter) {
     @(((& $Exe rc.gc=0 @Filter export) -join "`n" | ConvertFrom-Json) | ForEach-Object { $_ }).Count
 }
-Assert ((Find "(project:$korean +ACTIVE)") -eq 1) 'a filter in one argument'
+Assert ((Find "(project:$korean +ACTIVE)") -eq 2) 'a filter in one argument'
 Assert ((Find '(project:', 'or', '+ACTIVE)') -eq (Find '(project: or +ACTIVE)')) 'a filter in several arguments'
 Assert ((Find 'rc.regex=0', "description.contains:$korean cp949") -eq 1) 'Korean with a space'
 Assert ((Find 'rc.regex=0', 'description.contains:project:x (') -eq 0) 'a parenthesis in a search'

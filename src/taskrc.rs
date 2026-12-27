@@ -26,7 +26,14 @@ pub fn load(path: &Path, settings: &mut BTreeMap<String, String>, depth: usize) 
             continue;
         }
         if let Some((name, value)) = line.split_once('=') {
-            settings.insert(name.trim().into(), decode(&expand(value.trim())));
+            let (name, value) = (name.trim(), expand(value.trim()));
+            // A Windows path keeps its backslashes, such as that of `C:\temp`.
+            let value = if name == "data.location" {
+                value
+            } else {
+                decode(&value)
+            };
+            settings.insert(name.into(), value);
         } else if let Some((_, included)) = line.split_once("include") {
             include(path, &expand(included.trim()), settings, depth)?;
         } else {

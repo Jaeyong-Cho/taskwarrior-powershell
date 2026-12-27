@@ -55,7 +55,7 @@ While a Context is active, `next`, `done`, `delete`, `start`, `stop` and `denota
 
 ## Settings
 
-The settings are the defaults of 3.6.0, then the taskrc, then `TASKDATA`, then the `rc.` arguments. The taskrc is `TASKRC`, else `~/.taskrc`, else `~/.config/task/taskrc`. Its `include` lines are read, from the current directory or beside the file; a missing theme is passed over, since there are no colours. `context.<name>.rc.<setting>` holds while that Context is active.
+The settings are the defaults of 3.6.0, then the taskrc, then `TASKDATA`, then the `rc.` arguments. The taskrc is `TASKRC`, else `~/.taskrc`, else `~/.config/task/taskrc`. Its `include` lines are read, from the current directory or beside the file; a missing theme is passed over, since there are no colours. `context.<name>.rc.<setting>` holds while that Context is active. A value is read with the escapes that the official program writes, such as `\/`, except `data.location`, where a backslash stays, so that a Windows path can be written as it is.
 
 Without a `~/.taskrc` of one's own, the defaults hold and nothing has to be set up. A taskrc that is named by `TASKRC` or `rc:` and is not there stops every command with `Cannot proceed without rc file.`, as the official program does when no one can answer.
 

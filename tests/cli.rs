@@ -430,6 +430,19 @@ fn context_changes_only_its_own_lines_of_the_taskrc() {
 }
 
 #[test]
+fn a_path_in_the_taskrc_keeps_its_backslashes() {
+    let home = Home::new();
+    fs::write(home.path("taskrc"), "data.location=C:\\temp\\users\n").unwrap();
+    let mut show = home.command(&["_show"]);
+    let said = Said::from(show.env_remove("TASKDATA").output().unwrap());
+    assert!(
+        said.out.contains("data.location=C:\\temp\\users\n"),
+        "{}",
+        said.out
+    );
+}
+
+#[test]
 fn a_taskrc_that_is_asked_for_must_be_there() {
     let home = Home::new();
     fs::remove_file(home.path("taskrc")).unwrap();

@@ -43,10 +43,45 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: Test-ModuleManifest src/TaskwarriorPowerShell.psd1
+      - run: |
+          Copy-Item tests/fixtures/taskchampion.sqlite3 .
+          prototype/storage.ps1 -Db "$pwd/taskchampion.sqlite3" -Title 'added in ${{ matrix.shell }}'
+          prototype/startup.ps1 -Db "$pwd/taskchampion.sqlite3"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: database-${{ matrix.shell }}
+          path: taskchampion.sqlite3
+          if-no-files-found: error
+
+  # The official program reads, changes and undoes what PowerShell wrote on Windows.
+  official:
+    needs: test
+    strategy:
+      matrix:
+        shell: [powershell, pwsh]
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    steps:
+      - run: dnf install -y task
+      - uses: actions/download-artifact@v7
+        with:
+          name: database-${{ matrix.shell }}
+          path: data
+      - run: |
+          set -e
+          touch taskrc
+          export TASKRC=$PWD/taskrc TASKDATA=$PWD/data
+          task rc.verbose=nothing export | tee before
+          grep 'added in ${{ matrix.shell }}' before
+          grep '"project":"셸"' before
+          task rc.confirmation=off 3 modify priority:L
+          task rc.confirmation=off rc.verbose=nothing undo
+          task rc.confirmation=off rc.verbose=nothing undo
+          test "$(task rc.verbose=nothing status:pending count)" = 2
 
   publish:
     if: github.ref == 'refs/heads/release'
-    needs: test
+    needs: official
     runs-on: ubuntu-latest
     permissions:
       contents: write

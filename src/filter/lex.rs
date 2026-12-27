@@ -58,6 +58,13 @@ pub fn tokens(arguments: &[String], config: &Config) -> Result<Vec<Token>> {
     Ok(tokens)
 }
 
+/// The text of a setting, which is always an expression, never one attribute.
+pub fn setting(text: &str, config: &Config) -> Result<Vec<Token>> {
+    let mut tokens = Vec::new();
+    expression(text, config, &mut tokens)?;
+    Ok(tokens)
+}
+
 /// `name[.modifier]<separator>` at the start of the text: the name, the modifier, and what is left.
 fn pair_start(text: &str) -> Option<(&str, &str, &str)> {
     if !text.starts_with(starts_name) {

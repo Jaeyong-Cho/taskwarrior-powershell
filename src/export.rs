@@ -1,35 +1,26 @@
-//! `export`: the Tasks as a JSON array, one Task per line.
+//! What other programs read: `export`, the Tasks as a JSON array, one Task per line, and `_show`
+//! and `_uuids`.
 
 use std::io::Write;
 
 use chrono::{DateTime, Utc};
 use taskchampion::Uuid;
-use taskchampion::storage::AccessMode;
 
 use crate::Outcome;
 use crate::config::Config;
 use crate::error::Result;
 use crate::filter::Filter;
 use crate::modification::DATE_ATTRIBUTES;
-use crate::store::{self, Database, Map, Tasks};
+use crate::store::{self, Map};
+use crate::urgency::{Urgency, number};
 
 pub async fn export(
     config: &Config,
     filter: Option<&Filter>,
     out: &mut dyn Write,
 ) -> Result<Outcome> {
-    let tasks = if config.gc() {
-        collect(&mut store::open(config, AccessMode::ReadWrite).await?).await?
-    } else {
-        // With rc.gc=0 nothing is written: the database is opened for reading, and one that is
-        // not there is not created.
-        let directory = config.data_location();
-        if directory.join("taskchampion.sqlite3").exists() {
-            Tasks::read(&mut store::open_at(&directory, AccessMode::ReadOnly).await?).await?
-        } else {
-            Tasks::default()
-        }
-    };
+    let tasks = store::read(config).await?;
+    let mut urgency = Urgency::new(config, &tasks, Utc::now().timestamp())?;
     let mut uuids = match filter {
         Some(filter) => filter.select(&tasks),
         None => tasks.all.keys().copied().collect(),
@@ -38,43 +29,42 @@ pub async fn export(
 
     let lines: Vec<String> = uuids
         .iter()
-        .map(|&uuid| line(uuid, &tasks.all[&uuid], tasks.id(uuid).unwrap_or(0)))
+        .map(|&uuid| {
+            let id = tasks.id(uuid).unwrap_or(0);
+            line(uuid, &tasks.all[&uuid], id, urgency.of(uuid))
+        })
         .collect();
     let separator = if lines.is_empty() { "" } else { "\n" };
     write!(out, "[\n{}{separator}]\n", lines.join(",\n"))?;
     Ok(Outcome::Done)
 }
 
-/// As the official program does before it shows Tasks: close the gaps in the IDs, then delete the
-/// Tasks whose `until` has passed.
-async fn collect(database: &mut Database) -> Result<Tasks> {
-    database.rebuild_working_set(true).await?;
-    let mut tasks = Tasks::read(database).await?;
-    let now = Utc::now().timestamp();
-    let expired: Vec<Uuid> = tasks
-        .by_id
-        .values()
-        .copied()
-        .filter(|uuid| {
-            tasks.all.get(uuid).is_some_and(|task| {
-                task.get("status").is_some_and(|status| status == "pending")
-                    && task
-                        .get("until")
-                        .and_then(|until| until.parse::<i64>().ok())
-                        .is_some_and(|until| (1..now).contains(&until))
-            })
-        })
-        .collect();
-    for uuid in expired {
-        let mut task = tasks.all[&uuid].clone();
-        task.insert("status".into(), "deleted".into());
-        tasks.save(uuid, task, now);
+/// Every setting that has a value, `name=value` on a line.
+pub fn show(config: &Config, out: &mut dyn Write) -> Result<Outcome> {
+    for name in config.names().into_iter().filter(|&name| name != "rc") {
+        writeln!(out, "{name}={}", config.text(name))?;
     }
-    tasks.commit(database).await?;
-    Ok(tasks)
+    Ok(Outcome::Done)
 }
 
-fn line(uuid: Uuid, task: &Map, id: usize) -> String {
+/// The UUIDs in order, one on a line. An empty line when there are none.
+pub async fn uuids(
+    config: &Config,
+    filter: Option<&Filter>,
+    out: &mut dyn Write,
+) -> Result<Outcome> {
+    let tasks = store::read(config).await?;
+    let mut uuids = match filter {
+        Some(filter) => filter.select(&tasks),
+        None => tasks.all.keys().copied().collect(),
+    };
+    uuids.sort_unstable();
+    let uuids: Vec<String> = uuids.iter().map(Uuid::to_string).collect();
+    writeln!(out, "{}", uuids.join("\n"))?;
+    Ok(Outcome::Done)
+}
+
+fn line(uuid: Uuid, task: &Map, id: usize, urgency: f32) -> String {
     let mut task = task.clone();
     task.insert("uuid".into(), uuid.to_string());
     let mut fields = vec![format!("\"id\":{id}")];
@@ -93,10 +83,7 @@ fn line(uuid: Uuid, task: &Map, id: usize) -> String {
         } else if let Some(other) = key.strip_prefix("dep_") {
             depends.push(json(other));
         } else if key != "tags" && key != "depends" && !value.is_empty() {
-            let date = DATE_ATTRIBUTES
-                .into_iter()
-                .chain(["end", "entry", "modified", "start"])
-                .any(|name| name == key);
+            let date = DATE_ATTRIBUTES.contains(&key.as_str()) || key == "modified";
             let value = if date {
                 json(&iso(value))
             } else if ["imask", "iter_count"].contains(&key.as_str())
@@ -118,6 +105,7 @@ fn line(uuid: Uuid, task: &Map, id: usize) -> String {
             fields.push(format!("\"{name}\":[{}]", values.join(",")));
         }
     }
+    fields.push(format!("\"urgency\":{}", number(f64::from(urgency), 6)));
     format!("{{{}}}", fields.join(","))
 }
 

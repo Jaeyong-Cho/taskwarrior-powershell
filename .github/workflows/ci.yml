@@ -127,10 +127,29 @@ jobs:
           path: bin
       - run: chmod +x bin/task && python3 tests/official.py out --exe bin/task
       - run: python3 tests/filters.py bin/task
+      - run: python3 tests/report.py bin/task
+
+  # The app that runs this program, with it in place of the official `task`.
+  taskfactory:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: Jaeyong-Cho/taskfactory
+          ref: 671a07f7f6118faba221430a7e814ad27eb1851d
+          path: taskfactory
+      - run: rustup toolchain install
+      - uses: actions/download-artifact@v7
+        with:
+          name: task-linux
+          path: bin
+      - run: chmod +x bin/task && RUSTUP_TOOLCHAIN=$(rustup show active-toolchain | cut -d' ' -f1) tests/taskfactory.sh taskfactory bin/task "$RUNNER_TEMP/taskfactory"
 
   publish:
     if: github.ref == 'refs/heads/release'
-    needs: official
+    needs: [official, taskfactory]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -10,6 +10,7 @@ use taskchampion::storage::AccessMode;
 use crate::Outcome;
 use crate::cli::Action;
 use crate::config::Config;
+use crate::context;
 use crate::error::{Result, fail};
 use crate::filter::Filter;
 use crate::modification::{Change, Dependency, Modification, Target};
@@ -18,6 +19,7 @@ use crate::store::{self, Map, Tasks, dependencies, is_open};
 pub async fn add(
     config: &Config,
     modification: Modification,
+    by_context: bool,
     out: &mut dyn Write,
 ) -> Result<Outcome> {
     let mut database = store::open(config, AccessMode::ReadWrite).await?;
@@ -38,6 +40,9 @@ pub async fn add(
         let id = database.working_set().await?.by_uuid(uuid);
         let label = id.map_or_else(|| uuid.to_string()[..8].into(), |id| id.to_string());
         writeln!(out, "Created task {label}.")?;
+    }
+    if by_context {
+        context::announce(config);
     }
     Ok(Outcome::Done)
 }
@@ -95,6 +100,18 @@ pub async fn edit(
             }
         };
         apply(&tasks, uuid, &mut task, &modification.changes)?;
+        let pending = |task: &Map| task.get("status").is_some_and(|status| status == "pending");
+        let ended = |task: &Map| task.contains_key("end");
+        if matches!(action, Action::Modify)
+            && pending(old)
+            && pending(&task)
+            && !ended(old)
+            && ended(&task)
+        {
+            return fail(format!(
+                "Could not modify task {label}. You cannot set an end date on a pending task."
+            ));
+        }
         if !modification.text.is_empty() && !matches!(action, Action::Modify) {
             annotate(&mut task, &modification.text, time);
         }

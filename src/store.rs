@@ -1,7 +1,7 @@
 //! The database, through taskchampion's `Replica`. A Task is a map of strings, as it is stored.
 //! A command reads them all, changes them here, and commits its operations at once.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use taskchampion::chrono::Utc;
@@ -26,6 +26,53 @@ pub async fn open_at(directory: &Path, access: AccessMode) -> Result<Database> {
     Ok(Replica::new(storage))
 }
 
+/// The Tasks, for a command that shows them. With `rc.gc` on, the IDs are first renumbered and the
+/// Tasks whose `until` has passed are deleted, as the official program does.
+pub async fn read(config: &Config) -> Result<Tasks> {
+    if config.gc() {
+        return collect(&mut open(config, AccessMode::ReadWrite).await?).await;
+    }
+    // With rc.gc=0 nothing is written: the database is opened for reading, and one that is not
+    // there is not created.
+    unchanged(config).await
+}
+
+/// The Tasks as they are stored.
+pub async fn unchanged(config: &Config) -> Result<Tasks> {
+    let directory = config.data_location();
+    if !directory.join("taskchampion.sqlite3").exists() {
+        return Ok(Tasks::default());
+    }
+    Tasks::read(&mut open_at(&directory, AccessMode::ReadOnly).await?).await
+}
+
+async fn collect(database: &mut Database) -> Result<Tasks> {
+    database.rebuild_working_set(true).await?;
+    let mut tasks = Tasks::read(database).await?;
+    let now = Utc::now().timestamp();
+    let expired: Vec<Uuid> = tasks
+        .by_id
+        .values()
+        .copied()
+        .filter(|uuid| {
+            tasks.all.get(uuid).is_some_and(|task| {
+                task.get("status").is_some_and(|status| status == "pending")
+                    && task
+                        .get("until")
+                        .and_then(|until| until.parse::<i64>().ok())
+                        .is_some_and(|until| (1..now).contains(&until))
+            })
+        })
+        .collect();
+    for uuid in expired {
+        let mut task = tasks.all[&uuid].clone();
+        task.insert("status".into(), "deleted".into());
+        tasks.save(uuid, task, now);
+    }
+    tasks.commit(database).await?;
+    Ok(tasks)
+}
+
 /// Whether the status is one that is not finished with.
 pub fn is_open(task: &Map) -> bool {
     !matches!(
@@ -38,6 +85,14 @@ pub fn is_open(task: &Map) -> bool {
 pub fn dependencies(task: &Map) -> impl Iterator<Item = Uuid> {
     task.keys()
         .filter_map(|key| Uuid::parse_str(key.strip_prefix("dep_")?).ok())
+}
+
+/// How the open Tasks depend on each other.
+pub struct Graph {
+    /// Those that depend on an open Task.
+    pub blocked: HashSet<Uuid>,
+    /// An open Task, and the open Tasks that depend on it.
+    pub dependents: HashMap<Uuid, Vec<Uuid>>,
 }
 
 /// The Tasks as they were read, with the changes made since.
@@ -69,6 +124,22 @@ impl Tasks {
             ids,
             operations: Operations::new(),
         })
+    }
+
+    pub fn graph(&self) -> Graph {
+        let mut graph = Graph {
+            blocked: HashSet::new(),
+            dependents: HashMap::new(),
+        };
+        for (&uuid, task) in self.all.iter().filter(|(_, task)| is_open(task)) {
+            for other in dependencies(task) {
+                if self.all.get(&other).is_some_and(is_open) {
+                    graph.blocked.insert(uuid);
+                    graph.dependents.entry(other).or_default().push(uuid);
+                }
+            }
+        }
+        graph
     }
 
     pub fn id(&self, uuid: Uuid) -> Option<usize> {

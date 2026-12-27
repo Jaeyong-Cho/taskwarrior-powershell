@@ -21,6 +21,9 @@ import time
 from pathlib import Path
 
 TESTS = Path(__file__).parent
+# As in run.ps1: only columns that do not count from now.
+REPORT = ("rc.gc=0", "rc.defaultwidth=100", "rc.detection=off", "rc.report.next.labels=ID,UUID,Project,Tags,Description,U",
+          "rc.report.next.columns=id,uuid.short,project,tags,description,urgency.integer", "limit:0", "next")
 FIXTURE = TESTS / "fixtures" / "taskchampion.sqlite3"
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
@@ -151,6 +154,8 @@ def run_case(case, out):
     codes = [task(theirs, *[expand(theirs, a) for a in step]).returncode for step in case["steps"]]
     check(f"{name}: exit codes", result["codes"], codes)
 
+    listed = (out / name / "next.txt").read_text(encoding="utf-8")
+    check(f"{name}: next", listed, task(mine, *REPORT).stdout)
     exported = task(theirs, "export")
     ours, official = Normal(mine, result["start"]), Normal(theirs, start)
     our_export = ours.export((mine / "export.json").read_text(encoding="utf-8"))
@@ -194,6 +199,7 @@ def write_results(exe, cases, out):
                  for step in case["steps"]]
         export = run(exe, data, "export")
         (data / "export.json").write_text(export.stdout, encoding="utf-8")
+        (data / "next.txt").write_text(run(exe, data, *REPORT).stdout, encoding="utf-8")
         (data / "result.json").write_text(json.dumps({"start": start, "codes": codes}), encoding="utf-8")
 
 

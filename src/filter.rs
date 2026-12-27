@@ -2,7 +2,7 @@
 //! opened, as the official program reads them. What it might read in another way is refused.
 
 mod attribute;
-mod eval;
+pub mod eval;
 mod lex;
 mod pattern;
 
@@ -17,7 +17,7 @@ use self::pattern::Pattern;
 
 /// The virtual tags that are supported. The others are refused.
 #[derive(Clone, Copy)]
-enum Virtual {
+pub enum Virtual {
     Pending,
     Waiting,
     Completed,
@@ -35,7 +35,7 @@ enum Virtual {
     Priority,
 }
 
-const VIRTUAL: [(&str, Virtual); 15] = [
+pub const VIRTUAL: [(&str, Virtual); 15] = [
     ("PENDING", Virtual::Pending),
     ("WAITING", Virtual::Waiting),
     ("COMPLETED", Virtual::Completed),
@@ -88,6 +88,7 @@ enum DateTest {
 }
 
 enum Expr {
+    All,
     And(Box<Expr>, Box<Expr>),
     Or(Box<Expr>, Box<Expr>),
     Xor(Box<Expr>, Box<Expr>),
@@ -106,16 +107,31 @@ fn not(expr: Expr) -> Expr {
 
 pub struct Filter {
     expr: Expr,
-    now: i64,
-    /// Whether the official program would look only at the Tasks that have an ID.
-    working_set_only: bool,
+    now: DateTime<Local>,
+    gc: bool,
+    seen: Seen,
     /// Whether IDs or UUIDs are among it, which the official program takes over any Context.
     pub has_targets: bool,
     /// Why a command that writes must not go by this filter.
     pub doubt: Option<String>,
+    /// The value of the first `limit:`, which a report takes.
+    pub limit: Option<String>,
 }
 
 impl Filter {
+    /// A filter that selects every Task.
+    pub fn all(config: &Config, now: DateTime<Local>) -> Filter {
+        Filter {
+            expr: Expr::All,
+            now,
+            gc: config.gc(),
+            seen: Seen::default(),
+            has_targets: false,
+            doubt: None,
+            limit: None,
+        }
+    }
+
     /// Reads the arguments before a command. `None` when there are none.
     pub fn parse(
         arguments: &[String],
@@ -126,12 +142,26 @@ impl Filter {
             return Ok(None);
         }
         let tokens = lex::tokens(arguments, config)?;
+        let mut filter = Filter::all(config, now);
+        filter.and(tokens, config)?;
+        filter.has_targets = filter.seen.targets;
+        Ok(Some(filter))
+    }
+
+    /// Joins the filter of a setting, such as that of a report or a Context, with "and".
+    pub fn narrow(&mut self, setting: &str, config: &Config) -> Result<()> {
+        let tokens = lex::setting(setting, config)?;
+        self.and(tokens, config)
+    }
+
+    fn and(&mut self, tokens: Vec<Token>, config: &Config) -> Result<()> {
         let mut parser = Parser {
             config,
-            now,
+            now: self.now,
             tokens: merge_targets(tokens)?.into_iter().peekable(),
             doubt: None,
-            seen: Seen::default(),
+            limit: None,
+            seen: std::mem::take(&mut self.seen),
         };
         if parser.tokens.peek().is_none() {
             return fail("The filter is empty.");
@@ -140,10 +170,20 @@ impl Filter {
         if parser.tokens.next().is_some() {
             return fail("The parentheses of the filter do not match.");
         }
-        let seen = parser.seen;
-        // The official program then searches its working set only: `status.not:pending` finds
-        // the waiting Tasks, and `!(1)` none that is finished with and has lost its ID.
-        let working_set_only = config.gc()
+        self.seen = parser.seen;
+        self.limit = self.limit.take().or(parser.limit);
+        self.doubt = self.doubt.take().or(parser.doubt);
+        let all = std::mem::replace(&mut self.expr, Expr::All);
+        self.expr = Expr::And(Box::new(all), Box::new(expr));
+        Ok(())
+    }
+
+    /// Whether the official program would look only at the Tasks that have an ID. It then
+    /// searches its working set: `status.not:pending` finds the waiting Tasks, and `!(1)` none
+    /// that is finished with and has lost its ID.
+    fn working_set_only(&self) -> bool {
+        let seen = &self.seen;
+        self.gc
             && !seen.uuid
             && !seen.or
             && (seen.pending_tag
@@ -151,15 +191,28 @@ impl Filter {
                     seen.pending_word
                 } else {
                     seen.targets
-                });
-        Ok(Some(Filter {
-            expr,
-            now: now.timestamp(),
-            working_set_only,
-            has_targets: seen.targets,
-            doubt: parser.doubt,
-        }))
+                })
     }
+}
+
+/// What stands in the way of `add` applying the filter of a Context as words of its own.
+pub fn write_problem(text: &str, config: &Config) -> Result<Option<String>> {
+    Ok(lex::setting(text, config)?
+        .iter()
+        .find_map(|token| match token {
+            Token::Or => Some("contains the 'OR' operator".into()),
+            Token::Term(Term::Tag { name, has: false }) => {
+                Some(format!("contains tag exclusion '-{name}'"))
+            }
+            Token::Term(Term::Pair { name, modifier, .. })
+                if !["", "is", "equals"].contains(&modifier.as_str()) =>
+            {
+                Some(format!(
+                    "contains an attribute modifier '{name}.{modifier}'"
+                ))
+            }
+            _ => None,
+        }))
 }
 
 /// What in the whole filter decides which Tasks the official program looks at.
@@ -228,6 +281,7 @@ struct Parser<'a> {
     now: DateTime<Local>,
     tokens: std::iter::Peekable<std::vec::IntoIter<Token>>,
     doubt: Option<String>,
+    limit: Option<String>,
     seen: Seen,
 }
 
@@ -313,6 +367,14 @@ impl Parser<'_> {
                 self.seen.word(&word);
                 let pattern = Pattern::new(&word, self.config)?;
                 Ok(Expr::Text(Field::Description, Test::Match(pattern)))
+            }
+            Term::Pair {
+                name,
+                modifier,
+                value,
+            } if name == "limit" && modifier.is_empty() => {
+                self.limit = Some(unquote(&value).into());
+                Ok(Expr::All)
             }
             Term::Pair {
                 name,

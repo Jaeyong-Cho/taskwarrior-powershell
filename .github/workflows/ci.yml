@@ -43,42 +43,44 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: Test-ModuleManifest src/TaskwarriorPowerShell.psd1
-      - run: |
-          Copy-Item tests/fixtures/taskchampion.sqlite3 .
-          prototype/storage.ps1 -Db "$pwd/taskchampion.sqlite3" -Title 'added in ${{ matrix.shell }}'
-      # In a process of its own, since both scripts define the same type.
-      - run: prototype/startup.ps1 -Db "$pwd/taskchampion.sqlite3"
+      # One library for both shells, so Windows PowerShell builds it in both jobs.
+      - run: scripts/build.ps1
+        shell: powershell
+      # Away from UTC, so that a date read in the wrong zone shows.
+      - run: Set-TimeZone -Id 'Korea Standard Time'
+      - run: tests/run.ps1 -Out out
+      - run: tests/startup.ps1 -Data "$pwd/out/entry"
       - uses: actions/upload-artifact@v7
         with:
-          name: database-${{ matrix.shell }}
-          path: taskchampion.sqlite3
+          name: results-${{ matrix.shell }}
+          path: out
+          if-no-files-found: error
+      - if: matrix.shell == 'powershell'
+        uses: actions/upload-artifact@v7
+        with:
+          name: library
+          path: src/TaskwarriorPowerShell.dll
           if-no-files-found: error
 
-  # The official program reads, changes and undoes what PowerShell wrote on Windows.
+  # The official program runs the same commands, compares, and undoes what PowerShell wrote on Windows.
   official:
     needs: test
     strategy:
+      fail-fast: false
       matrix:
         shell: [powershell, pwsh]
     runs-on: ubuntu-latest
     container: fedora:latest
+    env:
+      TZ: Asia/Seoul
     steps:
-      - run: dnf install -y task
+      - run: dnf install -y task python3 tzdata
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
         with:
-          name: database-${{ matrix.shell }}
-          path: data
-      - run: |
-          set -e
-          touch taskrc
-          export TASKRC=$PWD/taskrc TASKDATA=$PWD/data
-          task rc.verbose=nothing export | tee before
-          grep 'added in ${{ matrix.shell }}' before
-          grep '"project":"셸"' before
-          task rc.confirmation=off 3 modify priority:L
-          task rc.confirmation=off rc.verbose=nothing undo
-          task rc.confirmation=off rc.verbose=nothing undo
-          test "$(task rc.verbose=nothing status:pending count)" = 2
+          name: results-${{ matrix.shell }}
+          path: out
+      - run: python3 tests/official.py out
 
   publish:
     if: github.ref == 'refs/heads/release'
@@ -90,9 +92,15 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # release-check compares with develop
+      # The library that the tests ran with.
+      - uses: actions/download-artifact@v7
+        with:
+          name: library
+          path: library
       - run: |
           version=$(scripts/release-check.sh)
           cp -R src TaskwarriorPowerShell
+          cp library/TaskwarriorPowerShell.dll TaskwarriorPowerShell
           zip -r TaskwarriorPowerShell.zip TaskwarriorPowerShell
           gh release create "v$version" TaskwarriorPowerShell.zip --target "$GITHUB_SHA" --title "v$version" --generate-notes
         env:

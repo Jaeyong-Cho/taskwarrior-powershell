@@ -1,6 +1,6 @@
 # taskwarrior-powershell
 
-A rewrite of [Taskwarrior](https://taskwarrior.org) in PowerShell, for Windows users who have no native `task`. It is not an official Taskwarrior project. Nothing is usable yet.
+A rewrite of [Taskwarrior](https://taskwarrior.org) in PowerShell, for Windows users who have no native `task`. It is not an official Taskwarrior project. Tasks can be changed and exported. There is no report or filter yet, and no installer.
 
 ## Goals
 
@@ -8,21 +8,40 @@ A rewrite of [Taskwarrior](https://taskwarrior.org) in PowerShell, for Windows u
 - It reads and writes the same `taskchampion.sqlite3` as Taskwarrior 3, so that Tasks can move to and from the official program.
 - [taskfactory](https://github.com/Jaeyong-Cho/taskfactory) can use it as the `task` of a Windows computer.
 
-## Storage prototype
+## Use
 
-`prototype/storage.ps1` adds a Task to a database that the official `task` made, through the SQLite library that is part of Windows (`winsqlite3.dll`). CI runs it on Windows in both PowerShells. Then the official `task` 3.4.2 on Linux reads, modifies and undoes what it wrote.
+```powershell
+Import-Module .\src\TaskwarriorPowerShell.psd1
+task add 'Write the report' project:work +draft due:friday
+task 1 start
+task 1 annotate 'Sent to Kim'
+task 1 done
+task export
+task undo
+```
 
-Median time of ten new processes on a CI runner, by `prototype/startup.ps1`:
+Another program runs `powershell -NoProfile -File src\task.ps1 <arguments>`. It exits 0, or 1 when a Task was left as it was, or 2 on an error, and writes UTF-8 when redirected.
 
-| | Windows PowerShell 5.1 | PowerShell 7.6 |
-| --- | --- | --- |
-| Start only | 110 ms | 256 ms |
-| Start and compile the SQLite calls | 256 ms | 718 ms |
-| Start, load them compiled and read three Tasks | 123 ms | 307 ms |
+The commands are `add`, `modify`, `start`, `stop`, `done`, `delete`, `annotate`, `denotate`, `undo` and `export`. Before the command come IDs, ID ranges, UUIDs or their first 8 characters. After it come words, `+tag`, `-tag`, and `project:`, `priority:`, `due:`, `scheduled:`, `wait:`, `until:` and `depends:`. After `--` everything is text.
 
-So the SQLite calls are to ship compiled, and a program that starts `task` often should use Windows PowerShell 5.1. The time for a large database is not measured.
+A date is an ISO date or time, `now`, `today`, `tomorrow`, a weekday, `eom`, `eoy`, or an offset such as `3d` or `2w`. Other forms, and attributes that are not supported, are refused.
 
-The database uses a write-ahead log. Copy its `-wal` file too, or close the database first.
+The database is in `TASKDATA`, else `data.location` of the taskrc, else `~/.task`. It uses a write-ahead log, so copy its `-wal` file too, or close the database first.
+
+## Differences from the official program
+
+- `export` has no `urgency`.
+- A change of three or more Tasks is not asked about. A dependency chain is not repaired when a Task in its middle is done or deleted.
+- A backslash in text is kept. The official program reads some as escapes.
+- A change to a recurring Task does not update its other instances.
+- Project summaries, "Unblocked" notices and warnings about the order of dates are not printed.
+- A `--` on a later line of a command that continues with a backtick is not seen, since PowerShell removes it. Quote it: `'--'`.
+
+## Development
+
+In a checkout, the module compiles `src/Sqlite.cs` when it is imported. `scripts/build.ps1`, run by Windows PowerShell 5.1, builds the library that a release carries.
+
+`tests/run.ps1 -Out <empty directory>` runs `tests/cases.json` and more. Then `python3 tests/official.py <directory>`, where the official `task` is installed, runs the same cases through it and compares exports, database rows, IDs, operations and every step of undo. CI runs the first on Windows in both PowerShells and the second on Linux. `tests/make-fixture.sh` remakes the database that the official program wrote.
 
 ## First version
 
@@ -32,5 +51,3 @@ The database uses a write-ahead log. Copy its `-wal` file too, or close the data
 4. What taskfactory calls: `_show`, `_uuids`, `export` and the `next` report with `rc.` overrides.
 
 Left out: sync, recurrence, hooks, custom reports, themes and the calendar.
-
-Each command is tested by running the same input through the official `task` and comparing the exports.

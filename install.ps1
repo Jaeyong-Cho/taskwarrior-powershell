@@ -1,9 +1,9 @@
 # Installs the latest task.exe for the current user, or updates it, without administrator rights:
 #   irm https://raw.githubusercontent.com/Jaeyong-Cho/taskwarrior-powershell/release/install.ps1 | iex
-param([string]$From = 'https://github.com/Jaeyong-Cho/taskwarrior-powershell/releases/latest/download')
 
-# Called on the last line, so a download that is cut off runs nothing.
-function Install-Task([string]$From) {
+# One block, so that a download that is cut off runs nothing, and no name is left in the session.
+& {
+    param([string]$From)
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue' # it slows downloads down in Windows PowerShell
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -48,6 +48,4 @@ function Install-Task([string]$From) {
         Write-Warning "'task' runs another program, which is earlier in PATH: $($first.Source)"
     }
     else { Write-Host "Run 'task' here or in a new window." }
-}
-
-Install-Task $From
+} 'https://github.com/Jaeyong-Cho/taskwarrior-powershell/releases/latest/download'

@@ -1,4 +1,4 @@
-param([string]$Db,[string]$Lib,[string]$Title)
+﻿param([string]$Db,[string]$Title,[string]$Lib='winsqlite3')
 $ErrorActionPreference='Stop'
 Add-Type -TypeDefinition (@'
 using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
@@ -15,6 +15,8 @@ public static class Sq {
  [DllImport(L)] static extern int sqlite3_column_bytes(IntPtr s,int i);
  [DllImport(L)] static extern IntPtr sqlite3_errmsg(IntPtr db);
  [DllImport(L)] static extern IntPtr sqlite3_libversion();
+ [DllImport(L)] static extern int sqlite3_close(IntPtr db);
+ public static void Close(){sqlite3_close(db);}
  static byte[] Z(string s){return Encoding.UTF8.GetBytes(s+"\0");}
  static string S(IntPtr p,int n){if(p==IntPtr.Zero)return null;byte[] b=new byte[n];Marshal.Copy(p,b,0,n);return Encoding.UTF8.GetString(b);}
  static IntPtr db;
@@ -38,4 +40,4 @@ $t=[ordered]@{description=$Title;entry=$e;modified=$e;status='pending';project='
 foreach($k in $t.Keys){$o=[ordered]@{Update=[ordered]@{uuid=$u;property=$k;old_value=$null;value=$t[$k];timestamp=$now.ToString('yyyy-MM-ddTHH:mm:ss.fffffffZ')}};[void][Sq]::Run('insert into operations(data) values(?)',($o|ConvertTo-Json -Compress))}
 [void][Sq]::Run('insert into tasks(uuid,data) values(?,?)',$u,($t|ConvertTo-Json -Compress))
 [void][Sq]::Run('insert into working_set(id,uuid) select coalesce(max(id),0)+1,? from working_set',$u)
-[void][Sq]::Run('commit'); "added $u"
+[void][Sq]::Run('commit'); [Sq]::Close(); "added $u"

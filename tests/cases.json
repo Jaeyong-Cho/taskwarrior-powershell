@@ -15,12 +15,15 @@
   ]},
   {"name": "add-words-and-tags", "steps": [
     ["add", "-x", "literal", "-x"],
-    ["add", "+a:b", "+1x", "+a-b", "+", "+a.b", "+a_b", "+태그", "k"],
+    ["add", "+1x", "+", "+a.b", "+a_b", "+태그", "k"],
     ["add", "--", "due:today", "+notag", "project:x", "--"],
     ["add", "due:today", "--", "wait:x"],
     ["add", "\"quoted whole\""],
     ["add", "  padded  "],
     ["1", "modify", "--", "project:x", "-y"]
+  ]},
+  {"name": "tags-as-3.4-reads-them", "official": "3.4.", "steps": [
+    ["add", "+a:b", "+a-b", "k"]
   ]},
   {"name": "add-refused", "steps": [
     ["add", ""],
@@ -148,13 +151,13 @@
     ["undo"],
     ["undo"]
   ]},
-  {"name": "official-then-powershell", "fixture": true, "steps": [
+  {"name": "official-then-task.exe", "fixture": true, "steps": [
     ["1", "start"],
     ["2", "modify", "depends:-1"],
     ["1", "modify", "+새", "-집"],
     ["4", "stop"],
     ["1", "denotate", "official"],
-    ["2", "annotate", "from PowerShell"],
+    ["2", "annotate", "from task.exe"],
     ["4", "done"],
     ["3", "delete"],
     ["2", "modify", "depends:1", "project:"],

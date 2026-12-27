@@ -36,6 +36,7 @@ The database is in `TASKDATA`, else `data.location` of the taskrc, else `~/.task
 - A change to a recurring Task does not update its other instances.
 - Project summaries, "Unblocked" notices and warnings about the order of dates are not printed.
 - A `--` on a later line of a command that continues with a backtick is not seen, since PowerShell removes it. Quote it: `'--'`.
+- PowerShell splits an unquoted word such as `-x:y` in two before `task` sees it. Quote it: `'-x:y'`.
 
 ## Development
 

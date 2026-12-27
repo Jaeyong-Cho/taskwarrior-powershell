@@ -1,1 +1,4 @@
 /.claude/worktrees
+# Built by scripts/build.ps1.
+/src/TaskwarriorPowerShell.dll
+__pycache__/

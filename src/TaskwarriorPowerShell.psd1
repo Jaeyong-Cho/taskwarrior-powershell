@@ -4,5 +4,6 @@
     Author            = 'Jaeyong-Cho'
     Description       = 'A rewrite of Taskwarrior in PowerShell. Not an official Taskwarrior project.'
     PowerShellVersion = '5.1'
-    FunctionsToExport = @()
+    RootModule        = 'TaskwarriorPowerShell.psm1'
+    FunctionsToExport = @('task')
 }

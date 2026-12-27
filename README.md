@@ -41,6 +41,15 @@ The database is in `TASKDATA`, else `data.location` of the taskrc, else `~/.task
 
 In a checkout, the module compiles `src/Sqlite.cs` when it is imported. `scripts/build.ps1`, run by Windows PowerShell 5.1, builds the library that a release carries.
 
+Median time of ten new processes on a CI runner, by `tests/startup.ps1`:
+
+| | Windows PowerShell 5.1 | PowerShell 7.6 |
+| --- | --- | --- |
+| Start only | 133 ms | 285 ms |
+| `export` of one Task through `src/task.ps1` | 517 ms | 683 ms |
+
+So a program that starts `task` often should use Windows PowerShell 5.1. The time for a large database is not measured.
+
 `tests/run.ps1 -Out <empty directory>` runs `tests/cases.json` and more. Then `python3 tests/official.py <directory>`, where the official `task` is installed, runs the same cases through it and compares exports, database rows, IDs, operations and every step of undo. CI runs the first on Windows in both PowerShells and the second on Linux. `tests/make-fixture.sh` remakes the database that the official program wrote.
 
 ## First version

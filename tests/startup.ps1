@@ -23,7 +23,7 @@ function Measure-Task([string]$Name, [string[]]$Arguments, [int]$Code = 0) {
 
 # A refused command does no more than start and read its settings.
 $ErrorActionPreference = 'Continue' # 2>$null of a failing program stops Windows PowerShell otherwise
-Measure-Task 'start only (a refused command)' @('none') 2
+Measure-Task 'start only (a refused command)' @('1') 2
 $count = 0
 foreach ($tasks in 1, 2000) {
     $env:TASKDATA = "$Out/tasks-$tasks"
